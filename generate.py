@@ -139,30 +139,31 @@ def run(cmd):
 # Script writing (Gemini)
 # ----------------------------------------------------------------------------------------------
 FORMATS = [
-    "a funny skit: a talking animal or object (original character) explains it to a confused friend",
-    "myth vs fact: the character reacts to a common wrong belief and corrects it",
-    "mistake and fix: show a mistake people make, a funny fail, then the right way",
-    "quick tour: the character shows three small useful points, each with a joke",
-    "talking vegetable or fruit skit: the vegetable (original character) explains it in a funny way",
-    "talking lion or other animal (original character) gives a short motivational-style explanation, with humour",
-    "reaction: the character reacts with big emotions to one simple confirmed fact, then explains it",
+    "one animal, four surprising facts: a fast, punchy countdown from the least to the most surprising",
+    "myth vs fact: start with a common wrong belief about nature or science, then correct it with real facts",
+    "mind-blowing scale: compare sizes, distances or speeds with simple everyday things the viewer knows",
+    "why does this happen: ask one curious question about nature, the body or space, then answer it step by step",
+    "what if: a simple, safe, curious what-if question about nature or space, answered with real science",
+    "three facts you did not know about one thing, each fact shown with a different striking picture",
+    "weird but true: one strange real fact about an animal or the human body, explained simply",
 ]
 
 EVERGREEN_IDEAS = [
-    "a talking vegetable (original character) argues with its friends about one simple healthy habit",
-    "a talking lion (original character) coaches a nervous friend on one simple way to improve a skill, like learning faster or staying focused",
-    "how to use AI video tools in general: one beginner technique for writing a good prompt (no tool claims, no numbers)",
-    "what AI 'plugins' or 'skills' are, explained simply as a skit, with one safe habit when installing anything (no named download links)",
-    "how to use free AI tools safely: one habit that avoids a common mistake (no named tool claims)",
-    "one simple study or practice trick, shown as a funny before/after skit",
-    "one phone or gaming habit that wastes time, and the fix, as a skit with a talking animal",
-    "one simple gym habit for beginners (warm up, good form, rest days) told by a talking animal coach, no promises about results and no numbers",
-    "a motivational talk from a talking lion (original character) about showing up every day, kept short and funny",
-    "how to start learning AI as a beginner: one small practice habit, no course or tool claims, no numbers",
-    "one simple money-saving habit for beginners as a skit (no income claims, no investment advice, no numbers)",
+    "an animal with an unusual body feature (for example how octopuses, giraffes or elephants are built) and why it helps them",
+    "how animals survive in extreme places: deep ocean, deserts, polar ice or high mountains",
+    "the smartest animals and what they can really do (crows, dolphins, octopuses, elephants)",
+    "space facts a beginner can picture: planets, the Moon, the Sun, stars, black holes (only well-known textbook facts)",
+    "the human body: one surprising, well-known fact about the heart, brain, bones, eyes or sleep (no medical advice)",
+    "the deep ocean: strange creatures and why we have explored so little of it",
+    "how animals sense the world: smell, sound, vision, magnetic sense, echolocation",
+    "baby animals and how they grow up, with surprising facts a child and a grandparent would both enjoy",
+    "record-breaking nature that is universally accepted: tallest tree, fastest animal, biggest animal (only if certain)",
+    "weather and planet Earth: lightning, rainbows, volcanoes, why the sky is blue, in simple words",
+    "famous ancient wonders or inventions explained simply with only well-documented facts",
+    "insects and tiny creatures that do amazing things (ants, bees, butterflies, spiders)",
 ]
 
-EVERGREEN = ("EVERGREEN IDEA for this video (no news, no dates, no specific numbers, no named people, no release dates): {idea}")
+EVERGREEN = ("EVERGREEN IDEA for this video (a timeless, well-established topic; no news, no release dates, no named living people): {idea}")
 
 
 def read_trends():
@@ -195,27 +196,28 @@ character (ONE sentence describing a friendly original cartoon main character wh
 scenes (array of {n} objects with: "narration_ta" (Tamil script voice text), "caption" (the same sentence in Thanglish), "search_queries" (array of exactly 2 DIFFERENT 2-3 word English queries for real stock footage that fits the scene, e.g. ["typing laptop", "cooking vegetables"]; film-able objects and actions only, never abstract ideas, never people types), "image_prompts" (array of exactly 2 picture descriptions in English. Each must show exactly what that scene says: a concrete subject, an action and a setting, featuring the main character whenever it fits. The two must be DIFFERENT moments or camera angles. Never ask for text, letters, logos or screens with readable words in the pictures))."""
 
 
-RULES_EN = """- Only state facts you are certain are true, or that appear in the TRENDS list. No made-up statistics, no made-up tools, no made-up prices, no made-up release dates. Only name tools that really exist. If you are not sure, teach a general idea instead.
-- The title may ONLY promise what the video actually explains. Never use: secret, hack, hidden, shocking, they don't want you to know, or any claim about earning money, getting paid or getting rich.
-- Original characters and original script only. Never copy another creator, show or game character.
-- No numbers of any kind in the script (no hours, days, percentages, amounts, counts) unless the exact number is written in the TRENDS line.
-- narration is plain spoken English for Indian viewers: short sentences, simple everyday words, friendly and a little funny. No emojis, no stage directions, no symbols.
+RULES_EN = """- Only state facts that are well established and widely documented (textbook or encyclopedia level). If you are not completely sure a fact is true, pick a different fact. Never invent statistics, records, names or sources.
+- Numbers are allowed only when they are well-known and certain (for example, an octopus has three hearts). No loose rounding, no 'the most' or 'the fastest' unless it is universally accepted.
+- The title must be true and may ONLY promise what the video explains. Never use: secret, hack, hidden, shocking, they don't want you to know, or any claim about earning money.
+- Suitable for all ages: nothing violent, gory, scary or adult. No medical advice, no health promises.
+- Original script only. Never copy another creator.
+- narration is plain spoken English that viewers anywhere can follow: short sentences, simple everyday words, curious and friendly. No emojis, no stage directions, no symbols.
 - caption is the SAME sentence as narration, copied exactly.
-- Fitness, gym or health topics: general safe form and habit tips only. No medical claims, no weight-loss or muscle-gain promises, no diet plans, no numbers; beginners start light and stop if something hurts.
-- Scene 1 is a hook of AT MOST 10 words. It does ONE of: names a mistake the viewer makes right now; rejects common advice; shows the end result first. No greeting, no tool name yet, no 'did you know'. Never invent a number or a source."""
+- Scene 1 is a hook of AT MOST 10 words: a surprising true statement or a curious question the video answers. No greeting, no 'welcome', no channel name.
+- The last scene ends with a short line that loops back to the hook, so the video feels like it starts again."""
 
 JSON_KEYS_EN = """Return ONLY JSON with keys:
-title (max 70 chars, clear and honest, no clickbait),
-description (1-2 sentences, no income claims),
-hashtags (array of 5 strings, no #),
-character (ONE sentence describing a friendly original cartoon main character who appears in most scenes, e.g. "a cheeky orange cat wearing round glasses and a yellow hoodie"),
-scenes (array of {n} objects with: "narration" (spoken English), "caption" (the same sentence), "search_queries" (array of exactly 2 DIFFERENT 2-3 word English queries for real stock footage, e.g. ["typing laptop", "cooking vegetables"]; film-able objects and actions only, never abstract ideas, never people types), "image_prompts" (array of exactly 2 picture descriptions in English. Each must show exactly what that scene says: a concrete subject, an action and a setting, featuring the main character whenever it fits. The two must be DIFFERENT moments or camera angles. Never ask for text, letters, logos or screens with readable words in the pictures))."""
+title (max 70 chars, a curiosity title that is clear and true, no clickbait),
+description (2 short sentences that naturally contain the search words people would type, no income claims),
+hashtags (array of 5 strings, no #: 3 specific to this video's topic and 2 broad ones such as facts, amazingfacts, didyouknow),
+character (ONE sentence describing the main real animal or subject that appears in most scenes, with realistic detail, e.g. "an adult male lion with a thick dark mane standing in golden savanna grass"),
+scenes (array of {n} objects with: "narration" (spoken English), "caption" (the same sentence), "search_queries" (array of exactly 2 DIFFERENT 2-3 word English queries for real stock footage, e.g. ["octopus swimming", "ocean reef"]; film-able subjects and actions only), "image_prompts" (array of exactly 2 picture descriptions in English. Each must show exactly what that scene says: a concrete subject, an action and a setting, featuring the main subject whenever it fits. The two must be DIFFERENT moments or camera angles. Never ask for text, letters, logos or screens with readable words in the pictures))."""
 
 RULES_COMMON = RULES_TA if TA else RULES_EN
 JSON_KEYS = JSON_KEYS_TA if TA else JSON_KEYS_EN
 SPOKEN = "spoken in Tamil" if TA else "spoken in simple English"
 VK = "narration_ta" if TA else "narration"
-WS, WL = ("8-13", "18-26") if TA else ("11-15", "26-32")
+WS, WL = ("8-13", "18-26") if TA else ("10-13", "26-32")
 
 
 def vt(sc):
@@ -225,14 +227,14 @@ def vt(sc):
 def build_prompt(hist):
     recent = json.dumps(hist[-40:], ensure_ascii=False)
     trends = read_trends()
-    use_evergreen = (not trends) or random.random() < 0.3      # about 1 video in 3 is a timeless skit
+    use_evergreen = (not trends) or random.random() < 0.7      # about 7 videos in 10 are timeless facts, 3 in 10 follow this week's topics
     topic_rule = (EVERGREEN.format(idea=random.choice(EVERGREEN_IDEAS)) if use_evergreen else
                   f"TRENDS (the only news or facts you may use; pick ONE topic from this list that is not covered by the earlier titles; "
-                  f"use no detail that is not written here. If a line is only a title or headline, make a fun reaction or explainer skit "
-                  f"around that topic without adding any claims about it):\n{trends}")
+                  f"use no detail that is not written here. If a line is only a title or headline, make a short explainer "
+                  f"about that topic using only widely known, well-established facts and adding no claims about the news itself):\n{trends}")
     fmt = random.choice(FORMATS)
     if KIND == "long":
-        return f"""You write fun, useful YouTube videos of about 4 minutes for Indian viewers of all ages, {SPOKEN}. Channel: {NICHE}.
+        return f"""You write fun, useful YouTube videos of about 4 minutes for viewers of all ages around the world, {SPOKEN}. Channel: {NICHE}.
 {topic_rule}
 Do NOT reuse any of these earlier titles: {recent}.
 Format for this video: {fmt}.
@@ -246,16 +248,16 @@ Rules:
 - Exactly 22 scenes. Each {VK} is {WL} words, ONE idea per scene.
 {RULES_COMMON}
 {JSON_KEYS.format(n=22)}"""
-    return f"""You write fun, useful YouTube Shorts for Indian viewers of all ages, {SPOKEN}. Channel: {NICHE}.
+    return f"""You write fascinating, true YouTube Shorts for viewers of all ages around the world, {SPOKEN}. Channel: {NICHE}.
 {topic_rule}
 Do NOT reuse any of these earlier titles: {recent}.
 Format for this video: {fmt}.
 Rules:
-- Exactly 8 scenes. Each {VK} is {WS} words, short sentences, ONE idea per scene. Scene 1 is at most 10 words.
-- Scenes 2-6 give one clear point the viewer can use or remember, with a small joke from the character.
-- The last scene sums up the one thing to remember, or loops back to the hook.
+- Exactly 6 scenes. Each {VK} is {WS} words, short sentences, ONE idea per scene. Scene 1 is at most 10 words.
+- Scenes 2-5 each give ONE true, surprising fact that builds on the hook, in a fast, curious tone.
+- Scene 6 loops back to the hook in one short line.
 {RULES_COMMON}
-{JSON_KEYS.format(n=8)}"""
+{JSON_KEYS.format(n=6)}"""
 
 
 def nwords(s):
@@ -269,7 +271,7 @@ def length_ok(data):
     hook_ok = nwords(vt(scenes[0])) <= 12
     if KIND == "long":
         return 18 <= len(scenes) <= 26 and (380 if TA else 540) <= words <= (700 if TA else 780) and hook_ok
-    return 7 <= len(scenes) <= 9 and (60 if TA else 85) <= words <= (112 if TA else 125) and hook_ok
+    return 5 <= len(scenes) <= 7 and (45 if TA else 55) <= words <= (85 if TA else 90) and hook_ok
 
 
 def sane(data):
