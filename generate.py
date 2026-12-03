@@ -22,13 +22,13 @@ DEFAULT_NICHE_EN = ("Fun, useful trending content for Indian viewers in simple E
 NICHE = os.environ.get("NICHE", "").strip() or (DEFAULT_NICHE if TA else DEFAULT_NICHE_EN)
 
 # ---- Voice: free Edge voices. A voice variable of the wrong language is ignored on purpose. ----
-TAMIL_VOICES = ["ta-IN-PallaviNeural", "ta-IN-ValluvarNeural"] if TA else ["en-US-GuyNeural", "en-US-AriaNeural"]
+TAMIL_VOICES = ["ta-IN-PallaviNeural", "ta-IN-ValluvarNeural"] if TA else ["en-US-JennyNeural", "en-US-AriaNeural"]
 _v = os.environ.get("VOICE", "").strip()
 VOICE = _v if _v.startswith("ta-" if TA else "en-") else TAMIL_VOICES[0]
 if _v and VOICE != _v:
     print(f"VOICE variable '{_v}' does not match CHANNEL_LANG={CHANNEL_LANG}, using {VOICE} instead")
-TTS_RATE = os.environ.get("TTS_RATE", "").strip() or ("+0%" if TA else "+4%")       # e.g. "+8%" faster, "-5%" slower
-TTS_PITCH = os.environ.get("TTS_PITCH", "").strip() or "+0Hz"    # e.g. "+4Hz" or "-3Hz"
+TTS_RATE = os.environ.get("TTS_RATE", "").strip() or "+0%"       # e.g. "+8%" faster, "-5%" slower
+TTS_PITCH = os.environ.get("TTS_PITCH", "").strip() or ("+0Hz" if TA else "+3Hz")    # e.g. "+4Hz" or "-3Hz"
 
 MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash")
 # Tried in order when the main model is overloaded (503/429/timeouts). Override with GEMINI_FALLBACKS="a,b".
