@@ -66,9 +66,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="v${{ github.run_id }}"
-          gh release create "$TAG" out/final.mp4 --title "$TAG" --notes "temp"
+          gh release create "$TAG" out/final.mp4 $( [ -f out/thumb.jpg ] && echo out/thumb.jpg ) --title "$TAG" --notes "temp"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "url=https://github.com/${{ github.repository }}/releases/download/$TAG/final.mp4" >> "$GITHUB_OUTPUT"
+          if [ -f out/thumb.jpg ]; then echo "cover=https://github.com/${{ github.repository }}/releases/download/$TAG/thumb.jpg" >> "$GITHUB_OUTPUT"; fi
       - name: Upload to YouTube
         if: ${{ env.PUBLISH == 'true' }}
         run: python upload_youtube.py
@@ -83,6 +84,7 @@ jobs:
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
           IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
           VIDEO_URL: ${{ steps.rel.outputs.url }}
+          COVER_URL: ${{ steps.rel.outputs.cover }}
       - name: Remove temporary release
         if: ${{ always() && steps.rel.outputs.tag != '' }}
         env:
