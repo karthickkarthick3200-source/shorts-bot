@@ -30,6 +30,8 @@ if _v and VOICE != _v:
 TTS_RATE = os.environ.get("TTS_RATE", "").strip() or "+0%"       # e.g. "+8%" faster, "-5%" slower
 TTS_PITCH = os.environ.get("TTS_PITCH", "").strip() or ("+0Hz" if TA else "+3Hz")    # e.g. "+4Hz" or "-3Hz"
 
+print(f"VOICE IN USE: {VOICE}  rate={TTS_RATE}  pitch={TTS_PITCH}  (VOICE variable was: {_v or 'not set'})")
+
 MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash")
 # Tried in order when the main model is overloaded (503/429/timeouts). Override with GEMINI_FALLBACKS="a,b".
 FALLBACK_MODELS = [m.strip() for m in os.environ.get("GEMINI_FALLBACKS", "gemini-3.5-flash-lite,gemini-3.6-flash,gemini-3.1-flash-lite").split(",") if m.strip()]
