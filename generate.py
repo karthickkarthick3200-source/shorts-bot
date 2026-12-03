@@ -152,6 +152,15 @@ FORMATS = [
     "weird but true: one strange real fact about an animal or the human body, explained simply",
 ]
 
+HOOK_STYLES = [
+    "SHOCKING FACT STATEMENT: open with a bold, surprising true statement right away—NO question mark in Scene 1 (e.g. 'Octopuses have three hearts, and two stop beating when they swim.')",
+    "MYTH-BUSTER STATEMENT: start by calling out a popular false belief as wrong—NO question mark in Scene 1 (e.g. 'Everything you heard about goldfish having a three-second memory is false.')",
+    "MIND-BLOWING COMPARISON: compare something extreme to an everyday object in a bold statement—NO question mark in Scene 1 (e.g. 'One bolt of lightning is five times hotter than the surface of the Sun.')",
+    "COUNTER-INTUITIVE TWIST: state a surprising contradiction in nature or space—NO question mark in Scene 1 (e.g. 'The hottest planet in our solar system is not the closest one to the Sun.')",
+    "PERSONAL STAKE ('YOU'): address 'you' or 'your' in the first 6 words with a real bodily or survival stake (can be a bold statement or a short question)",
+    "WHAT-IF SCENARIO: open with a vivid 'What happens if...' or 'Imagine if...' scenario about space, Earth, or the human body",
+]
+
 EVERGREEN_IDEAS = [
     "an animal with an unusual body feature (for example how octopuses, giraffes or elephants are built) and why it helps them",
     "how animals survive in extreme places: deep ocean, deserts, polar ice or high mountains",
@@ -208,8 +217,9 @@ RULES_EN = """- Only state facts that are well established and widely documented
 - caption is the SAME sentence as narration, copied exactly.
 - No filler phrases anywhere: never 'fact number', 'let me show you', 'here's how', 'now here's the crazy part'. Every line carries a fact.
 - When an animal appears in an image_prompt, describe it as a wild animal in its natural habitat with a natural pose and a correct, complete body. Never put collars, straps, harnesses, leashes, tags or any human gear on animals, and never mention such things in a prompt.
-- Scene 1 is a spoken hook of AT MOST 15 words (about 5 seconds). It says 'you' or 'your' within the first 6 words, names a real stake or surprise (for example 'You'd die if...'), and ends on a 'why' or 'how' question that the video answers. It may use a digit for a true count (for example '1 heart', '3 hearts'). No greeting, no 'welcome', no channel name, and never give away the answer in the hook.
-- The last scene ends with a short line that loops back to the hook, so the video feels like it starts again."""
+- Scene 1 is a punchy spoken hook of AT MOST 15 words (about 5 seconds) following the exact HOOK STYLE specified above. Do NOT start with 'Why' or 'How' unless the chosen HOOK STYLE asks for a question. No greeting, no 'welcome', no channel name, and never give away the main twist in Scene 1.
+- Scenes 2-5 must directly expand on and explain the exact claim or question in Scene 1 with concrete facts about that specific behavior or trait—never drift into unrelated conservation or habitat-loss filler before Scene 6.
+- The last scene ends with a short line that loops back to Scene 1, so the video feels like it starts again."""
 
 JSON_KEYS_EN = """Return ONLY JSON with keys:
 title (max 70 chars, a curiosity title that is clear and true, no clickbait),
@@ -226,6 +236,7 @@ VK = "narration_ta" if TA else "narration"
 WS, WL = ("8-13", "18-26") if TA else ("8-11", "26-32")
 HOOK_MAX = 15 if not TA else 20
 COUNTDOWN = False
+CUR_HOOK_STYLE = ""
 
 
 def vt(sc):
@@ -240,14 +251,16 @@ def build_prompt(hist):
                   f"TRENDS (the only news or facts you may use; pick ONE topic from this list that is not covered by the earlier titles; "
                   f"use no detail that is not written here. If a line is only a title or headline, make a short explainer "
                   f"about that topic using only widely known, well-established facts and adding no claims about the news itself):\n{trends}")
-    global COUNTDOWN
+    global COUNTDOWN, CUR_HOOK_STYLE
     fmt = random.choice(FORMATS)
+    CUR_HOOK_STYLE = random.choice(HOOK_STYLES)
     COUNTDOWN = fmt.startswith("one animal, four surprising facts") and KIND == "short"
     if KIND == "long":
         return f"""You write fun, useful YouTube videos of about 4 minutes for viewers of all ages around the world, {SPOKEN}. Channel: {NICHE}.
 {topic_rule}
 Do NOT reuse any of these earlier titles: {recent}.
 Format for this video: {fmt}.
+HOOK STYLE FOR SCENE 1: {CUR_HOOK_STYLE}.
 Structure (22 scenes):
 - Scene 1: the hook (see rules).
 - Scenes 2-3: what this is and who it helps.
@@ -262,6 +275,7 @@ Rules:
 {topic_rule}
 Do NOT reuse any of these earlier titles: {recent}.
 Format for this video: {fmt}.
+HOOK STYLE FOR SCENE 1: {CUR_HOOK_STYLE}.
 Rules:
 - Exactly 6 scenes. Each {VK} is {WS} words, short sentences, ONE idea per scene. Scene 1 is at most {HOOK_MAX} words (the hook rule below). The whole video is about 20 to 28 seconds spoken.
 - Scenes 2-5 each give ONE true, surprising fact that builds on the hook, in a fast, curious tone.
@@ -290,9 +304,11 @@ def hook_good(text):
     if TA:
         return True
     t = str(text).strip().lower()
-    first6 = re.findall(r"[a-z']+", t)[:6]
-    says_you = any(w in ("you", "your", "you'd", "you're", "you'll", "you've", "yours") for w in first6)
-    return says_you and t.endswith("?") and not t.startswith(BAD_OPENERS)
+    if len(t.split()) < 4 or t.startswith(BAD_OPENERS):
+        return False
+    if "NO question mark" in CUR_HOOK_STYLE and t.endswith("?"):
+        return False
+    return True
 
 
 FILLER = re.compile(r"^\s*(?:(?:fact|number)\s+(?:number\s+)?(?:one|two|three|four|five|\d)\b|"
@@ -372,9 +388,14 @@ def pexels_clip(query, path):
 def pixabay_clip(query, path):
     if not PIXABAY or not query:
         return False
-    tries = [query]
-    if THUMB_SUBJECT and THUMB_SUBJECT.lower() != query.lower():
-        tries.append(THUMB_SUBJECT)
+    tries = []
+    if THUMB_SUBJECT:
+        subj = THUMB_SUBJECT.lower()
+        tries.append(query if subj in query.lower() else f"{THUMB_SUBJECT} {query}")
+        if THUMB_SUBJECT not in tries:
+            tries.append(THUMB_SUBJECT)
+    else:
+        tries.append(query)
     order = ["large", "medium"]
 
     def fits(h):
@@ -448,9 +469,14 @@ def pexels_photo(query, path, track_used=True):
 def pixabay_photo(query, path, track_used=True):
     if not PIXABAY or not query:
         return False
-    tries = [query]
-    if THUMB_SUBJECT and THUMB_SUBJECT.lower() != query.lower():
-        tries.append(THUMB_SUBJECT)
+    tries = []
+    if THUMB_SUBJECT:
+        subj = THUMB_SUBJECT.lower()
+        tries.append(query if subj in query.lower() else f"{THUMB_SUBJECT} {query}")
+        if THUMB_SUBJECT not in tries:
+            tries.append(THUMB_SUBJECT)
+    else:
+        tries.append(query)
     for q in tries:
         for orient in (["horizontal"] if KIND == "long" else ["vertical", "all"]):
             try:
@@ -1041,7 +1067,7 @@ def make_thumb(subject=""):
 
 def main():
     global CUR_STYLE, CUR_NAME, CHARACTER, THUMB_SUBJECT, VOICE, TTS_RATE, TTS_PITCH
-    print(f"generate.py v14 ({CHANNEL_LANG}) | visuals {VISUALS or 'stock'} | "
+    print(f"generate.py v15 ({CHANNEL_LANG}) | visuals {VISUALS or 'stock'} | "
           f"pexels {'yes' if PEXELS else 'no'} pixabay {'yes' if PIXABAY else 'no'} | trends {'yes' if read_trends() else 'no'}")
     hist = json.loads(HIST.read_text()) if HIST.exists() else []
     data = plan(hist)
@@ -1053,6 +1079,7 @@ def main():
     CHARACTER = str(data.get("character", "")).strip()[:300]
     THUMB_SUBJECT = str(data.get("thumb_subject", "")).strip()[:60]
     print("auto-selected voice:", VOICE, TTS_RATE, TTS_PITCH)
+    print("hook style:", CUR_HOOK_STYLE.split(":")[0])
     print("caption style:", CUR_NAME, "| subject:", THUMB_SUBJECT, "| character:", CHARACTER, "| countdown numbers on screen:", COUNTDOWN)
     print("hook:", vt(data["scenes"][0]), "| hook check passed:", hook_good(vt(data["scenes"][0])))
 
