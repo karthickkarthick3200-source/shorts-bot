@@ -141,7 +141,9 @@ def run(cmd):
 # Script writing (Gemini)
 # ----------------------------------------------------------------------------------------------
 FORMATS = [
-    "one animal, four surprising facts: a fast, punchy countdown from the least to the most surprising",
+    "one animal, four surprising facts: a fast, punchy countdown from the least to the most surprising. "
+    "The countdown number is shown on screen, so NEVER say 'fact number', 'number four', 'first' or similar: "
+    "start each fact scene straight with the fact itself",
     "myth vs fact: start with a common wrong belief about nature or science, then correct it with real facts",
     "mind-blowing scale: compare sizes, distances or speeds with simple everyday things the viewer knows",
     "why does this happen: ask one curious question about nature, the body or space, then answer it step by step",
@@ -205,7 +207,9 @@ RULES_EN = """- Only state facts that are well established and widely documented
 - Original script only. Never copy another creator.
 - narration is plain spoken English that viewers anywhere can follow: short sentences, simple everyday words, curious and friendly. No emojis, no stage directions, no symbols.
 - caption is the SAME sentence as narration, copied exactly.
-- Scene 1 is a spoken hook of AT MOST 20 words (about 6 seconds). It says 'you' or 'your' within the first 6 words, names a real stake or surprise (for example 'You'd die if...'), and ends on a 'why' or 'how' question that the video answers. It may use a digit for a true count (for example '1 heart', '3 hearts'). No greeting, no 'welcome', no channel name, and never give away the answer in the hook.
+- No filler phrases anywhere: never 'fact number', 'let me show you', 'here's how', 'now here's the crazy part'. Every line carries a fact.
+- When an animal appears in an image_prompt, describe it as a wild animal in its natural habitat with a natural pose and a correct, complete body. Never put collars, straps, harnesses, leashes, tags or any human gear on animals, and never mention such things in a prompt.
+- Scene 1 is a spoken hook of AT MOST 15 words (about 5 seconds). It says 'you' or 'your' within the first 6 words, names a real stake or surprise (for example 'You'd die if...'), and ends on a 'why' or 'how' question that the video answers. It may use a digit for a true count (for example '1 heart', '3 hearts'). No greeting, no 'welcome', no channel name, and never give away the answer in the hook.
 - The last scene ends with a short line that loops back to the hook, so the video feels like it starts again."""
 
 JSON_KEYS_EN = """Return ONLY JSON with keys:
@@ -220,7 +224,9 @@ RULES_COMMON = RULES_TA if TA else RULES_EN
 JSON_KEYS = JSON_KEYS_TA if TA else JSON_KEYS_EN
 SPOKEN = "spoken in Tamil" if TA else "spoken in simple English"
 VK = "narration_ta" if TA else "narration"
-WS, WL = ("8-13", "18-26") if TA else ("10-13", "26-32")
+WS, WL = ("8-13", "18-26") if TA else ("8-11", "26-32")
+HOOK_MAX = 15 if not TA else 20
+COUNTDOWN = False     # set in build_prompt when the countdown format is picked: numbers are then drawn on screen
 
 
 def vt(sc):
@@ -235,7 +241,9 @@ def build_prompt(hist):
                   f"TRENDS (the only news or facts you may use; pick ONE topic from this list that is not covered by the earlier titles; "
                   f"use no detail that is not written here. If a line is only a title or headline, make a short explainer "
                   f"about that topic using only widely known, well-established facts and adding no claims about the news itself):\n{trends}")
+    global COUNTDOWN
     fmt = random.choice(FORMATS)
+    COUNTDOWN = fmt.startswith("one animal, four surprising facts") and KIND == "short"
     if KIND == "long":
         return f"""You write fun, useful YouTube videos of about 4 minutes for viewers of all ages around the world, {SPOKEN}. Channel: {NICHE}.
 {topic_rule}
@@ -256,7 +264,7 @@ Rules:
 Do NOT reuse any of these earlier titles: {recent}.
 Format for this video: {fmt}.
 Rules:
-- Exactly 6 scenes. Each {VK} is {WS} words, short sentences, ONE idea per scene. Scene 1 is at most 20 words (the hook rule below).
+- Exactly 6 scenes. Each {VK} is {WS} words, short sentences, ONE idea per scene. Scene 1 is at most {HOOK_MAX} words (the hook rule below). The whole video is about 20 to 28 seconds spoken.
 - Scenes 2-5 each give ONE true, surprising fact that builds on the hook, in a fast, curious tone.
 - Scene 6 loops back to the hook in one short line.
 {RULES_COMMON}
@@ -271,10 +279,34 @@ def length_ok(data):
     """Strict check on scene count, spoken length (Tamil is about 2.2 words per second) and the hook length."""
     scenes = data["scenes"]
     words = sum(nwords(vt(sc)) for sc in scenes)
-    hook_ok = nwords(vt(scenes[0])) <= 20
+    hook_ok = nwords(vt(scenes[0])) <= HOOK_MAX and hook_good(vt(scenes[0]))
     if KIND == "long":
         return 18 <= len(scenes) <= 26 and (380 if TA else 540) <= words <= (700 if TA else 780) and hook_ok
-    return 5 <= len(scenes) <= 7 and (45 if TA else 55) <= words <= (85 if TA else 90) and hook_ok
+    return 5 <= len(scenes) <= 7 and (45 if TA else 50) <= words <= (85 if TA else 72) and hook_ok
+
+
+BAD_OPENERS = ("did you know", "ever wonder", "have you ever wondered", "hi ", "hello", "hey ", "welcome", "today we")
+
+
+def hook_good(text):
+    """English hook check: 'you' early, ends on a question, no weak opener. Tamil hooks are not checked."""
+    if TA:
+        return True
+    t = str(text).strip().lower()
+    first6 = re.findall(r"[a-z']+", t)[:6]
+    says_you = any(w in ("you", "your", "you'd", "you're", "you'll", "you've", "yours") for w in first6)
+    return says_you and t.endswith("?") and not t.startswith(BAD_OPENERS)
+
+
+FILLER = re.compile(r"^\s*(?:(?:fact|number)\s+(?:number\s+)?(?:one|two|three|four|five|\d)\b|"
+                    r"(?:first|second|third|fourth|last)\s+fact\b|"
+                    r"now here'?s the crazy part|let me show you(?: why)?|here'?s how)\s*[.,:;!\-]*\s*", re.I)
+
+
+def strip_filler(s):
+    """Safety net: remove a spoken 'Fact number four...' style opener if the model still writes one."""
+    out = FILLER.sub("", str(s), count=1).strip()
+    return (out[:1].upper() + out[1:]) if out else str(s)
 
 
 def sane(data):
@@ -656,7 +688,16 @@ FX = {"basic": fx_basic, "kinetic": fx_kinetic, "pullback": fx_pullback, "blur":
       "typewriter": fx_typewriter}
 
 
-def write_ass(words, caption, dur, path):
+def badge_line(text, dur):
+    """A big countdown number at the top of the frame for the whole scene, e.g. '#4'."""
+    size = int((110 if KIND == "long" else 150) * CUR_STYLE["scale"])
+    y = 160 if KIND == "long" else 330
+    t = (f"{{\\an8\\pos({W // 2},{y})\\fn{CUR_STYLE['font']}\\fs{size}\\1c{YEL}&\\3c{BLK}&\\bord10\\shad3"
+         f"\\fscx60\\fscy60\\t(0,160,\\fscx110\\fscy110)\\t(160,260,\\fscx100\\fscy100)}}")
+    return D(5, 0, dur + 0.2, t + text)
+
+
+def write_ass(words, caption, dur, path, badge=""):
     toks = caption_timings(words, clean_caption(caption), dur)
     if not toks:
         toks = [(0.0, dur, "...")]
@@ -670,6 +711,8 @@ def write_ass(words, caption, dur, path):
         start = ch[0][0]
         end = chunks[k + 1][0][0] if k + 1 < len(chunks) else ch[-1][1] + 0.3
         lines += fx(ch, start, max(end, start + 0.2))
+    if badge:
+        lines.append(badge_line(badge, dur))
     path.write_text(ass_header() + "\n".join(lines) + "\n", encoding="utf-8")
 
 
@@ -902,7 +945,7 @@ def make_thumb(subject=""):
 
 def main():
     global CUR_STYLE, CUR_NAME, CHARACTER
-    print(f"generate.py v8 ({CHANNEL_LANG}) | voice {VOICE} rate {TTS_RATE} pitch {TTS_PITCH} | visuals {VISUALS or 'stock'} | "
+    print(f"generate.py v9 ({CHANNEL_LANG}) | voice {VOICE} rate {TTS_RATE} pitch {TTS_PITCH} | visuals {VISUALS or 'stock'} | "
           f"pexels {'yes' if PEXELS else 'no'} pixabay {'yes' if PIXABAY else 'no'} | trends {'yes' if read_trends() else 'no'}")
     hist = json.loads(HIST.read_text()) if HIST.exists() else []
     data = plan(hist)
@@ -911,7 +954,8 @@ def main():
     CUR_NAME = forced if forced in STYLES else random.choice(pool)
     CUR_STYLE = STYLES[CUR_NAME]
     CHARACTER = str(data.get("character", "")).strip()[:300]
-    print("caption style:", CUR_NAME, "| character:", CHARACTER)
+    print("caption style:", CUR_NAME, "| character:", CHARACTER, "| countdown numbers on screen:", COUNTDOWN)
+    print("hook:", vt(data["scenes"][0]), "| hook check passed:", hook_good(vt(data["scenes"][0])))
     clips = []
     total = 0.0
     script_lines = [data["title"], ""]
@@ -919,11 +963,15 @@ def main():
         aud, ass = OUT / f"{i}.mp3", OUT / f"{i}.ass"
         voice_text = sc.get("narration_ta") or sc.get("narration", "")
         caption = sc.get("caption") or voice_text
+        if i > 0 and not TA:
+            voice_text, caption = strip_filler(voice_text), strip_filler(caption)
         words = asyncio.run(tts(voice_text, aud))
         if i == len(data["scenes"]) - 1 and KIND == "short":
             trim_tail(aud)
         dur = duration(aud)
-        write_ass(words, caption, dur, ass)
+        n_sc = len(data["scenes"])
+        badge = f"#{n_sc - 1 - i}" if COUNTDOWN and 0 < i < n_sc - 1 else ""
+        write_ass(words, caption, dur, ass, badge)
         total += dur
         script_lines += [f"Scene {i + 1}", f"  Tamil:    {voice_text}", f"  Thanglish: {caption}"]
         clips.append(render_clip(i, sc, dur, ass))
