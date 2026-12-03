@@ -21,26 +21,23 @@ DEFAULT_NICHE_EN = ("Fun, useful trending content for Indian viewers in simple E
                     "game facts, tech news, motivation and gym tips. Original characters and scripts only.")
 NICHE = os.environ.get("NICHE", "").strip() or (DEFAULT_NICHE if TA else DEFAULT_NICHE_EN)
 
-# ---- Voice: free Edge voices. A voice variable of the wrong language is ignored on purpose. ----
-TAMIL_VOICES = ["ta-IN-PallaviNeural", "ta-IN-ValluvarNeural"] if TA else ["en-US-JennyNeural", "en-US-AriaNeural"]
-_v = os.environ.get("VOICE" if TA else "VOICE_EN", "").strip()   # English uses VOICE_EN, so an old male VOICE variable is ignored
+# ---- Voice: expressive Edge neural voices. A voice variable of the wrong language is ignored on purpose. ----
+TAMIL_VOICES = (["ta-IN-PallaviNeural", "ta-IN-ValluvarNeural"] if TA
+                else ["en-US-AvaMultilingualNeural", "en-US-AndrewMultilingualNeural", "en-US-BrianMultilingualNeural"])
+_v = os.environ.get("VOICE" if TA else "VOICE_EN", "").strip()
 VOICE = _v if _v.startswith("ta-" if TA else "en-") else TAMIL_VOICES[0]
 if _v and VOICE != _v:
     print(f"VOICE variable '{_v}' does not match CHANNEL_LANG={CHANNEL_LANG}, using {VOICE} instead")
-TTS_RATE = os.environ.get("TTS_RATE", "").strip() or "+0%"       # e.g. "+8%" faster, "-5%" slower
-TTS_PITCH = os.environ.get("TTS_PITCH", "").strip() or ("+0Hz" if TA else "+3Hz")    # e.g. "+4Hz" or "-3Hz"
+TTS_RATE = os.environ.get("TTS_RATE", "").strip() or ("+4%" if TA else "+9%")
+TTS_PITCH = os.environ.get("TTS_PITCH", "").strip() or ("+0Hz" if TA else "-2Hz")
 
 print(f"VOICE IN USE: {VOICE}  rate={TTS_RATE}  pitch={TTS_PITCH}  (VOICE variable was: {_v or 'not set'})")
 
 MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash")
-# Tried in order when the main model is overloaded (503/429/timeouts). Override with GEMINI_FALLBACKS="a,b".
 FALLBACK_MODELS = [m.strip() for m in os.environ.get("GEMINI_FALLBACKS", "gemini-3.5-flash-lite,gemini-3.6-flash,gemini-3.1-flash-lite").split(",") if m.strip()]
 PEXELS = os.environ.get("PEXELS_API_KEY", "")
 PIXABAY = os.environ.get("PIXABAY_API_KEY", "")
-# VISUALS=ai (default): AI pictures that match each scene first, then stock clips, then gradient.
-# VISUALS=stock: real moving stock clips first (they often do not match the narration).
 VISUALS = os.environ.get("VISUALS", "ai").strip().lower()
-# Optional: a free Pollinations key (sent as a Bearer token) and a custom endpoint if their docs change.
 POLL_KEY = os.environ.get("POLLINATIONS_KEY", "").strip()
 POLL_URL = os.environ.get("POLLINATIONS_URL", "").strip() or "https://image.pollinations.ai/prompt/"
 if not POLL_URL.endswith("/"):
@@ -50,7 +47,7 @@ if not POLL_URL.endswith("/"):
 def clean_secret(name):
     """First word of a GitHub secret: survives stray spaces, line breaks and a pasted 'Bearer' prefix."""
     raw = os.environ.get(name, "")
-    m = re.search(r"[Bb]earer\s+([A-Za-z0-9_\-]{20,})", raw)   # a whole pasted curl command: take the token inside it
+    m = re.search(r"[Bb]earer\s+([A-Za-z0-9_\-]{20,})", raw)
     if m:
         return m.group(1)
     parts = [x for x in raw.split() if x.lower() not in ("bearer", "authorization:")]
@@ -59,26 +56,22 @@ def clean_secret(name):
 
 CF_ACCOUNT = clean_secret("CLOUDFLARE_ACCOUNT_ID")
 CF_TOKEN = clean_secret("CLOUDFLARE_API_TOKEN")
-# One look for every picture. Change the IMAGE_STYLE variable in GitHub to change the whole channel's style.
 STYLE_SUFFIX = os.environ.get("IMAGE_STYLE", "").strip() or (
     "3D Pixar-style cartoon illustration, vibrant saturated colors, expressive characters, "
     "soft cinematic lighting, highly detailed, no text, no letters, no watermark")
-CHARACTER = ""        # recurring main character, written by the AI for each video so faces stay consistent
+CHARACTER = ""
 cf_dead = False
 cf_fail = 0
 used_videos = set()
 used_pb = set()
-pollinations_dead = False   # set to True on 401/402/403 so we stop wasting time on retries
+pollinations_dead = False
 
-# Random scene-to-scene looks inside a scene (two shots joined). A failing one falls back to a plain fade.
+# Smooth scene-to-scene transitions (pixelize removed).
 TRANSITIONS = ["fade", "slideleft", "slideright", "wipeleft", "circleopen", "smoothleft",
-               "pixelize", "radial", "dissolve", "zoomin"]
+               "radial", "dissolve", "zoomin"]
 
 # ----------------------------------------------------------------------------------------------
-# Caption looks. Colours are ASS &HAABBGGRR. Captions are Thanglish (Tamil written in English letters),
-# so every font here is a Latin font. A missing font quietly falls back to a default font.
-# fx = which animation function draws the captions (see FX at the bottom of the caption section).
-# Set the CAPTION_STYLE variable in GitHub to force one style; otherwise a random one is picked per video.
+# Caption looks. Colours are ASS &HAABBGGRR.
 # ----------------------------------------------------------------------------------------------
 YEL, WHT, CYN, MAG, GRN, RED = "&H0000E6FF", "&H00FFFFFF", "&H00FFFF00", "&H00FF00FF", "&H0080FF80", "&H000000FF"
 BLK, BOX = "&H00000000", "&H80101010"
@@ -171,8 +164,6 @@ EVERGREEN = ("EVERGREEN IDEA for this video (a timeless, well-established topic;
 
 
 def read_trends():
-    """All your own lines (trends.txt) plus a random 12 of the auto-collected ones (trends_auto.txt), so every
-    video sees a different mix of topics."""
     def lines_of(f):
         if not f.exists():
             return []
@@ -205,7 +196,8 @@ RULES_EN = """- Only state facts that are well established and widely documented
 - The title must be true and may ONLY promise what the video explains. Never use: secret, hack, hidden, shocking, they don't want you to know, or any claim about earning money.
 - Suitable for all ages: nothing violent, gory, scary or adult. No medical advice, no health promises.
 - Original script only. Never copy another creator.
-- narration is plain spoken English that viewers anywhere can follow: short sentences, simple everyday words, curious and friendly. No emojis, no stage directions, no symbols.
+- narration is plain spoken English that viewers anywhere can follow: short sentences, simple everyday words, curious and friendly. Write like a real human storyteller talking to a friend—vary sentence rhythm, use natural transitions ("Even crazier,", "And get this—"), and use punctuation like dashes (—) or exclamation marks (!) so the voice sounds excited and expressive, never flat. No emojis, no stage directions, no symbols.
+- Use proper plural forms when describing animal species in general (for example, "Octopuses open jars", not "Octopus open jars").
 - caption is the SAME sentence as narration, copied exactly.
 - No filler phrases anywhere: never 'fact number', 'let me show you', 'here's how', 'now here's the crazy part'. Every line carries a fact.
 - When an animal appears in an image_prompt, describe it as a wild animal in its natural habitat with a natural pose and a correct, complete body. Never put collars, straps, harnesses, leashes, tags or any human gear on animals, and never mention such things in a prompt.
@@ -217,7 +209,7 @@ title (max 70 chars, a curiosity title that is clear and true, no clickbait),
 description (2 short sentences that naturally contain the search words people would type, no income claims),
 hashtags (array of 5 strings, no #: 3 specific to this video's topic and 2 broad ones such as facts, amazingfacts, didyouknow),
 thumb_subject (1-2 plain English words naming the main animal or subject of the whole video, for example "jaguar" or "octopus"; it is used to find the cover photo),
-character (ONE sentence describing the main real animal or subject that appears in most scenes, with realistic detail, e.g. "an adult male lion with a thick dark mane standing in golden savanna grass"),
+character (ONE sentence describing the main real animal or subject ONLY if the entire video is about ONE single animal/subject; if the video features multiple different animals or subjects, return an empty string ""),
 scenes (array of {n} objects with: "narration" (spoken English), "caption" (the same sentence), "search_queries" (array of exactly 2 DIFFERENT 2-3 word English queries for real stock footage, e.g. ["octopus swimming", "ocean reef"]; film-able subjects and actions only), "image_prompts" (array of exactly 2 picture descriptions in English. Each must show exactly what that scene says: a concrete subject, an action and a setting, featuring the main subject whenever it fits. The two must be DIFFERENT moments or camera angles. Never ask for text, letters, logos or screens with readable words in the pictures. In scene 1, the FIRST image_prompt must show the exact subject the hook names, close up, so the first frame matches the first spoken words (a hook about a heart stopping shows a heart or a chest, not a wide landscape). That first picture is also the video's thumbnail, so when the video is about an animal it must be a bright, sharp, eye-level close-up of that exact animal with its face clearly visible, centred, with a clean simple background))."""
 
 RULES_COMMON = RULES_TA if TA else RULES_EN
@@ -226,7 +218,7 @@ SPOKEN = "spoken in Tamil" if TA else "spoken in simple English"
 VK = "narration_ta" if TA else "narration"
 WS, WL = ("8-13", "18-26") if TA else ("8-11", "26-32")
 HOOK_MAX = 15 if not TA else 20
-COUNTDOWN = False     # set in build_prompt when the countdown format is picked: numbers are then drawn on screen
+COUNTDOWN = False
 
 
 def vt(sc):
@@ -236,7 +228,7 @@ def vt(sc):
 def build_prompt(hist):
     recent = json.dumps(hist[-40:], ensure_ascii=False)
     trends = read_trends()
-    use_evergreen = (not trends) or random.random() < 0.7      # about 7 videos in 10 are timeless facts, 3 in 10 follow this week's topics
+    use_evergreen = (not trends) or random.random() < 0.7
     topic_rule = (EVERGREEN.format(idea=random.choice(EVERGREEN_IDEAS)) if use_evergreen else
                   f"TRENDS (the only news or facts you may use; pick ONE topic from this list that is not covered by the earlier titles; "
                   f"use no detail that is not written here. If a line is only a title or headline, make a short explainer "
@@ -276,7 +268,6 @@ def nwords(s):
 
 
 def length_ok(data):
-    """Strict check on scene count, spoken length (Tamil is about 2.2 words per second) and the hook length."""
     scenes = data["scenes"]
     words = sum(nwords(vt(sc)) for sc in scenes)
     hook_ok = nwords(vt(scenes[0])) <= HOOK_MAX and hook_good(vt(scenes[0]))
@@ -289,7 +280,6 @@ BAD_OPENERS = ("did you know", "ever wonder", "have you ever wondered", "hi ", "
 
 
 def hook_good(text):
-    """English hook check: 'you' early, ends on a question, no weak opener. Tamil hooks are not checked."""
     if TA:
         return True
     t = str(text).strip().lower()
@@ -304,7 +294,6 @@ FILLER = re.compile(r"^\s*(?:(?:fact|number)\s+(?:number\s+)?(?:one|two|three|fo
 
 
 def strip_filler(s):
-    """Safety net: remove a spoken 'Fact number four...' style opener if the model still writes one."""
     out = FILLER.sub("", str(s), count=1).strip()
     return (out[:1].upper() + out[1:]) if out else str(s)
 
@@ -333,11 +322,11 @@ def plan(hist):
                 if length_ok(data):
                     print(f"Script written by {model}")
                     return data
-                best = data  # usable, but wrong length or hook: try again, keep as fallback
+                best = data
                 print("Script length or hook off, retrying", attempt + 1)
                 time.sleep(3)
             except Exception as e:
-                wait = 5 * (2 ** attempt) + random.uniform(0, 3)  # ~5s, 10s, 20s, 40s
+                wait = 5 * (2 ** attempt) + random.uniform(0, 3)
                 print(f"LLM retry ({model}, attempt {attempt + 1}): {e}; waiting {wait:.0f}s")
                 time.sleep(wait)
         if best:
@@ -374,14 +363,13 @@ def pexels_clip(query, path):
 
 
 def pixabay_clip(query, path):
-    """Free stock footage from Pixabay (needs a free PIXABAY_API_KEY). Tries the full query, then its first word."""
     if not PIXABAY or not query:
         return False
     words = query.split()
     tries = [query] + ([words[0]] if len(words) > 1 else [])
-    order = ["large", "medium"]            # never the small rendition: it looks pixelated when cropped to full screen
+    order = ["large", "medium"]
 
-    def fits(h):  # does this clip already have the right shape (portrait for Shorts)?
+    def fits(h):
         for k in order:
             v = h.get("videos", {}).get(k, {})
             if v.get("width") and v.get("height"):
@@ -395,7 +383,7 @@ def pixabay_clip(query, path):
             r.raise_for_status()
             hits = [h for h in r.json().get("hits", []) if h["id"] not in used_pb and h.get("duration", 0) >= 3]
             random.shuffle(hits)
-            hits.sort(key=lambda h: not fits(h))          # right-shaped clips first, still random inside each group
+            hits.sort(key=lambda h: not fits(h))
             for h in hits[:5]:
                 v = h.get("videos", {})
                 url = next((v[k]["url"] for k in order if v.get(k, {}).get("url")), None)
@@ -411,7 +399,6 @@ def pixabay_clip(query, path):
 
 
 def get_stock(queries, dur, scene_no):
-    """Fetch 1 clip (2 for longer scenes, so the picture changes mid-scene). Returns a list of file paths."""
     want = 2 if dur >= 4.0 else 1
     got = []
     for k, q in enumerate(queries):
@@ -433,7 +420,6 @@ PALETTES = [((18, 24, 58), (88, 60, 160)), ((10, 40, 60), (20, 130, 150)), ((40,
 
 
 def gradient_card(seed_text, path):
-    """Free, offline background: a vertical gradient with soft circles. Never fails the pipeline."""
     try:
         from PIL import Image, ImageDraw
     except ImportError:
@@ -456,7 +442,6 @@ def gradient_card(seed_text, path):
 
 
 def cf_image(prompt, path):
-    """Cloudflare Workers AI FLUX.1 schnell. Returns True when a picture was saved."""
     global cf_dead, cf_fail
     if cf_dead or not (CF_ACCOUNT and CF_TOKEN):
         return False
@@ -478,7 +463,7 @@ def cf_image(prompt, path):
         except Exception as e:
             print("cloudflare image retry:", e); time.sleep(5 * (attempt + 1))
     cf_fail += 1
-    if cf_fail >= 2:   # two pictures in a row failed (often the free daily limit): stop wasting time
+    if cf_fail >= 2:
         print("cloudflare images switched off for this run")
         cf_dead = True
     return False
@@ -498,7 +483,6 @@ def make_image(prompt, path):
                      + f"?width={W}&height={H}&nologo=true&seed={random.randint(1, 10**6)}")
                 r = requests.get(u, headers=headers, timeout=90)
                 if r.status_code in (401, 402, 403):
-                    # Payment/auth problems do not fix themselves: stop retrying for the whole run.
                     print(f"pollinations refused ({r.status_code}); not using it again this run")
                     pollinations_dead = True
                     break
@@ -522,13 +506,11 @@ def duration(path):
 
 
 # ----------------------------------------------------------------------------------------------
-# Voice (Edge Tamil, free)
+# Voice (Edge TTS — single-pass continuous storyteller flow + per-scene fallback)
 # ----------------------------------------------------------------------------------------------
 def clean_text(text):
-    """Remove emojis, markdown and odd symbols that can make edge-tts return no audio. Keeps Tamil letters AND
-    Tamil vowel signs (they are not matched by \\w, so the Tamil block is allowed explicitly)."""
     text = re.sub(r"[*_`#~<>\[\]{}|\\^=+]", " ", str(text))
-    text = re.sub(r"[^\w\s.,!?'\-:;%$&()/஀-௿‌‍]", " ", text)
+    text = re.sub(r"[^\w\s.,!?'\-:;%$&()/—–஀-௿‌‍]", " ", text)
     return re.sub(r"\s+", " ", text).strip()
 
 
@@ -537,8 +519,7 @@ async def tts(text, path):
     text = clean_text(text)
     if not text:
         raise SystemExit("TTS failed: empty narration")
-    other = next(v for v in TAMIL_VOICES if v != VOICE) if VOICE in TAMIL_VOICES else TAMIL_VOICES[0]
-    # Multilingual voices do not always send word timings, so we fall back step by step. Always a Tamil voice.
+    other = next((v for v in TAMIL_VOICES if v != VOICE), TAMIL_VOICES[0])
     configs = [(VOICE, "WordBoundary"), (VOICE, "SentenceBoundary"), (other, "WordBoundary"), (other, "SentenceBoundary")]
     for attempt in range(6):
         voice, boundary = configs[min(attempt, len(configs) - 1)]
@@ -555,20 +536,71 @@ async def tts(text, path):
                         toks = ch["text"].split()
                         if ch["type"] == "WordBoundary" or len(toks) <= 1:
                             words.append((s, e, ch["text"]))
-                        else:  # a whole sentence: spread its words evenly across its time
+                        else:
                             step = (e - s) / len(toks)
                             words += [(s + i * step, s + (i + 1) * step, t) for i, t in enumerate(toks)]
             if not got or path.stat().st_size == 0:
                 raise RuntimeError("empty audio file")
-            VOICE = voice  # keep the same voice for the rest of the video
+            VOICE = voice
             return words
         except Exception as e:
             print(f"tts retry ({voice}, {boundary}):", e); await asyncio.sleep(3 * (attempt + 1))
     raise SystemExit("TTS failed")
 
 
+def synth_scenes(texts):
+    """Synthesize all scenes in ONE continuous Edge-TTS pass so inflection flows naturally across sentences,
+    then slice into per-scene MP3s with local word timings. Falls back to per-scene TTS if boundaries misalign."""
+    cleaned = [clean_text(t) for t in texts]
+    full_mp3 = OUT / "full_voice.mp3"
+    full_text = " ".join(cleaned)
+    words = asyncio.run(tts(full_text, full_mp3))
+    total_dur = duration(full_mp3)
+
+    scene_word_counts = [len(t.split()) for t in cleaned]
+    if len(words) >= sum(scene_word_counts) * 0.7 and len(words) >= len(cleaned):
+        # Map each scene's words proportionally across the detected word boundaries
+        total_spoken_tokens = sum(scene_word_counts)
+        idx = 0
+        results = []
+        for s_idx, cnt in enumerate(scene_word_counts):
+            if s_idx == len(scene_word_counts) - 1:
+                chunk = words[idx:]
+            else:
+                take = max(1, round(len(words) * cnt / max(1, total_spoken_tokens)))
+                chunk = words[idx:idx + take]
+                idx += take
+            if not chunk:
+                results = None
+                break
+            start_t = 0.0 if s_idx == 0 else max(0.0, chunk[0][0] - 0.04)
+            if s_idx == len(scene_word_counts) - 1:
+                end_t = total_dur
+            else:
+                nxt_start = words[idx][0] if idx < len(words) else chunk[-1][1]
+                end_t = max(chunk[-1][1] + 0.03, (chunk[-1][1] + nxt_start) / 2.0)
+            aud_path = OUT / f"{s_idx}.mp3"
+            run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(full_mp3),
+                 "-ss", f"{start_t:.3f}", "-to", f"{end_t:.3f}",
+                 "-c:a", "libmp3lame", "-q:a", "2", str(aud_path)])
+            local_words = [(max(0.0, ws - start_t), max(0.05, we - start_t), wt) for ws, we, wt in chunk]
+            results.append((aud_path, local_words))
+        if results and all(p.exists() and p.stat().st_size > 0 for p, _ in results):
+            print("Voice synthesized in single continuous pass")
+            return results
+
+    # Fallback: per-scene TTS
+    print("Falling back to per-scene TTS")
+    out = []
+    for i, t in enumerate(cleaned):
+        aud_path = OUT / f"{i}.mp3"
+        w = asyncio.run(tts(t, aud_path))
+        out.append((aud_path, w))
+    return out
+
+
 # ----------------------------------------------------------------------------------------------
-# Captions (Thanglish) with animated looks
+# Captions with animated looks
 # ----------------------------------------------------------------------------------------------
 def ts(t):
     t = max(0.0, t)
@@ -577,13 +609,11 @@ def ts(t):
 
 def clean_caption(text):
     text = re.sub(r"[{}\\]", "", str(text))
-    text = re.sub(r"[^\w\s.,!?'\-:;%$&()/₹]", " ", text)
+    text = re.sub(r"[^\w\s.,!?'\-:;%$&()/₹—–]", " ", text)
     return re.sub(r"\s+", " ", text).strip()
 
 
 def caption_timings(words, caption, dur):
-    """Thanglish words do not match the Tamil voice words one to one, so spread them across the
-    time the voice is actually speaking, weighted by word length."""
     toks = caption.split()
     if not toks:
         return []
@@ -642,7 +672,7 @@ def fx_minimal(ch, s, e):
 def fx_neon(ch, s, e):
     col = random.choice([CYN, MAG, "&H0000FF00", "&H000090FF"])
     text = " ".join(w[2] for w in ch)
-    glow = f"{{{pos_tag()}\\1a&HFF&\\3c{col}&\\bord14\\blur16\\fad(60,0)}}"      # soft coloured halo behind the text
+    glow = f"{{{pos_tag()}\\1a&HFF&\\3c{col}&\\bord14\\blur16\\fad(60,0)}}"
     main = f"{{{pos_tag()}\\3c{col}&\\bord4\\blur1\\shad0\\fad(60,0)}}"
     return [D(0, s, e, glow + text), D(1, s, e, main + text)]
 
@@ -662,7 +692,6 @@ def fx_tech(ch, s, e):
 
 
 def fx_karaoke(ch, s, e):
-    """Each word lights up (yellow) when it is spoken, inside a dark pill."""
     parts = []
     for i, (ws, we, wt) in enumerate(ch):
         nxt = ch[i + 1][0] if i + 1 < len(ch) else e
@@ -673,7 +702,6 @@ def fx_karaoke(ch, s, e):
 
 
 def fx_typewriter(ch, s, e):
-    """Words appear one by one with a terminal prompt and a cursor."""
     out = []
     for k in range(len(ch)):
         ws = ch[k][0]
@@ -689,7 +717,6 @@ FX = {"basic": fx_basic, "kinetic": fx_kinetic, "pullback": fx_pullback, "blur":
 
 
 def badge_line(text, dur):
-    """A big countdown number at the top of the frame for the whole scene, e.g. '#4'."""
     size = int((110 if KIND == "long" else 150) * CUR_STYLE["scale"])
     y = 160 if KIND == "long" else 330
     t = (f"{{\\an8\\pos({W // 2},{y})\\fn{CUR_STYLE['font']}\\fs{size}\\1c{YEL}&\\3c{BLK}&\\bord10\\shad3"
@@ -727,7 +754,6 @@ def video_size(path):
 
 
 def with_transition(build):
-    """Try a random transition; if this ffmpeg does not know it, fall back to a plain fade."""
     tr = random.choice(TRANSITIONS)
     try:
         build(tr)
@@ -739,7 +765,6 @@ def with_transition(build):
 
 
 def build_stock(vids, total, aud, sub, clip):
-    """Real moving clips fill the whole frame (centre crop, no blurred bars). Two clips are joined by a random transition."""
     n, fade = len(vids), 0.35
     if n == 1:
         fade = 0
@@ -765,7 +790,6 @@ def build_stock(vids, total, aud, sub, clip):
 
 
 def gradient_video(seed_text, dur, aud, sub, clip):
-    """Free animated background: slowly moving colour gradient (no API, no download)."""
     rnd = random.Random(seed_text)
     c1, c2 = rnd.choice(PALETTES)
     mid = tuple(max(0, min(255, (a + b) // 2 + rnd.randint(-20, 50))) for a, b in zip(c1, c2))
@@ -815,7 +839,6 @@ def render_clip(i, sc, dur, ass):
                 return clip
         except Exception as e:
             print(f"{step.__name__} failed for scene {i}:", e)
-    # Last resort: a moving colour gradient.
     try:
         gradient_video(prompts[0], dur, aud, sub, clip)
     except Exception as e:
@@ -846,9 +869,9 @@ def build_shots(imgs, total, aud, sub, clip, scene_no):
         fade = 0
 
     def build(tr):
-        d = (total + (n - 1) * fade) / n          # length of each shot, so the joined total equals `total`
+        d = (total + (n - 1) * fade) / n
         frames = int(d * 30) + 2
-        start = scene_no % len(MOVES)              # vary the first move from scene to scene
+        start = scene_no % len(MOVES)
         inp, parts = [], []
         for k, ip in enumerate(imgs):
             inp += ["-loop", "1", "-t", f"{d + 0.5:.2f}", "-i", str(ip)]
@@ -883,7 +906,6 @@ def add_music(video, final):
 
 
 def trim_tail(aud):
-    """Cut trailing silence so the Short ends on the last word and loops straight back into the hook."""
     tmp = aud.with_name(aud.stem + "_t.mp3")
     try:
         run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(aud), "-af",
@@ -891,12 +913,11 @@ def trim_tail(aud):
              str(tmp)])
         if tmp.exists() and tmp.stat().st_size > 0 and duration(tmp) > 1:
             tmp.replace(aud)
-    except BaseException as e:   # a failed trim must never break the run
+    except BaseException as e:
         print("trim_tail skipped:", e)
 
 
 def pexels_photo(query, path):
-    """A real, sharp photo of the video's main subject for the cover. Returns True when saved."""
     if not PEXELS or not query:
         return False
     try:
@@ -917,7 +938,6 @@ def pexels_photo(query, path):
 
 
 def make_thumb(subject=""):
-    """Cover = a real photo of the main subject (Pexels). Falls back to the first AI picture of scene 1, then to a video frame."""
     try:
         from PIL import Image, ImageOps
         im = None
@@ -928,14 +948,14 @@ def make_thumb(subject=""):
         elif (OUT / "0_0.jpg").exists():
             im = Image.open(OUT / "0_0.jpg").convert("RGB")
             print("cover: first AI picture")
-        else:   # stock-video or gradient fallback: grab a frame from the finished video
+        else:
             fr = OUT / "thumb_frame.jpg"
             run(["ffmpeg", "-y", "-loglevel", "error", "-ss", "0.5", "-i", str(OUT / "final.mp4"),
                  "-frames:v", "1", str(fr)])
             im = Image.open(fr).convert("RGB")
             print("cover: video frame")
         im = ImageOps.fit(im, (W, H), method=Image.LANCZOS)
-        for q in (92, 85, 75, 65):   # YouTube thumbnails must be under 2 MB
+        for q in (92, 85, 75, 65):
             im.save(OUT / "thumb.jpg", "JPEG", quality=q)
             if (OUT / "thumb.jpg").stat().st_size < 1_900_000:
                 break
@@ -945,36 +965,46 @@ def make_thumb(subject=""):
 
 def main():
     global CUR_STYLE, CUR_NAME, CHARACTER
-    print(f"generate.py v9 ({CHANNEL_LANG}) | voice {VOICE} rate {TTS_RATE} pitch {TTS_PITCH} | visuals {VISUALS or 'stock'} | "
+    print(f"generate.py v10 ({CHANNEL_LANG}) | voice {VOICE} rate {TTS_RATE} pitch {TTS_PITCH} | visuals {VISUALS or 'stock'} | "
           f"pexels {'yes' if PEXELS else 'no'} pixabay {'yes' if PIXABAY else 'no'} | trends {'yes' if read_trends() else 'no'}")
     hist = json.loads(HIST.read_text()) if HIST.exists() else []
     data = plan(hist)
     forced = os.environ.get("CAPTION_STYLE", "").strip().lower()
-    pool = [k for k, v in STYLES.items() if v["fx"] != "basic"]     # the plain six only when forced
+    pool = [k for k, v in STYLES.items() if v["fx"] != "basic"]
     CUR_NAME = forced if forced in STYLES else random.choice(pool)
     CUR_STYLE = STYLES[CUR_NAME]
     CHARACTER = str(data.get("character", "")).strip()[:300]
     print("caption style:", CUR_NAME, "| character:", CHARACTER, "| countdown numbers on screen:", COUNTDOWN)
     print("hook:", vt(data["scenes"][0]), "| hook check passed:", hook_good(vt(data["scenes"][0])))
+
+    voice_texts = []
+    captions = []
+    for i, sc in enumerate(data["scenes"]):
+        v_txt = sc.get("narration_ta") or sc.get("narration", "")
+        c_txt = sc.get("caption") or v_txt
+        if i > 0 and not TA:
+            v_txt, c_txt = strip_filler(v_txt), strip_filler(c_txt)
+        voice_texts.append(v_txt)
+        captions.append(c_txt)
+
+    scene_audio = synth_scenes(voice_texts)
+
     clips = []
     total = 0.0
     script_lines = [data["title"], ""]
+    n_sc = len(data["scenes"])
     for i, sc in enumerate(data["scenes"]):
-        aud, ass = OUT / f"{i}.mp3", OUT / f"{i}.ass"
-        voice_text = sc.get("narration_ta") or sc.get("narration", "")
-        caption = sc.get("caption") or voice_text
-        if i > 0 and not TA:
-            voice_text, caption = strip_filler(voice_text), strip_filler(caption)
-        words = asyncio.run(tts(voice_text, aud))
-        if i == len(data["scenes"]) - 1 and KIND == "short":
+        aud, words = scene_audio[i]
+        ass = OUT / f"{i}.ass"
+        if i == n_sc - 1 and KIND == "short":
             trim_tail(aud)
         dur = duration(aud)
-        n_sc = len(data["scenes"])
         badge = f"#{n_sc - 1 - i}" if COUNTDOWN and 0 < i < n_sc - 1 else ""
-        write_ass(words, caption, dur, ass, badge)
+        write_ass(words, captions[i], dur, ass, badge)
         total += dur
-        script_lines += [f"Scene {i + 1}", f"  Tamil:    {voice_text}", f"  Thanglish: {caption}"]
+        script_lines += [f"Scene {i + 1}", f"  Voice:   {voice_texts[i]}", f"  Caption: {captions[i]}"]
         clips.append(render_clip(i, sc, dur, ass))
+
     lst = OUT / "list.txt"
     lst.write_text("".join(f"file '{c.name}'\n" for c in clips))
     joined = OUT / "joined.mp4"
