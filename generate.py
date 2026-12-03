@@ -579,8 +579,20 @@ def duration(path):
 
 
 # ----------------------------------------------------------------------------------------------
-# Voice (Edge TTS — single-pass continuous storyteller flow + per-scene fallback)
+# Voice (Edge TTS — auto mood selection per video + single-pass continuous storyteller flow)
 # ----------------------------------------------------------------------------------------------
+def pick_voice_for_script(data):
+    """Selects one consistent Edge-TTS voice per video based on script mood unless overridden by VOICE_EN."""
+    if TA or os.environ.get("VOICE_EN", "").strip():
+        return VOICE, TTS_RATE, TTS_PITCH
+    blob = (data.get("title", "") + " " + " ".join(vt(s) for s in data.get("scenes", []))).lower()
+    if any(w in blob for w in ("ocean", "deep", "space", "black hole", "planet", "mars", "moon", "dark", "die", "mystery", "shark")):
+        return "en-US-AndrewMultilingualNeural", "+6%", "-3Hz"
+    if any(w in blob for w in ("speed", "fastest", "tallest", "scale", "brain", "heart", "bones", "lightning", "volcano")):
+        return "en-US-BrianMultilingualNeural", "+8%", "-2Hz"
+    return "en-US-AvaMultilingualNeural", "+9%", "-2Hz"
+
+
 def clean_text(text):
     text = re.sub(r"[*_`#~<>\[\]{}|\\^=+]", " ", str(text))
     text = re.sub(r"[^\w\s.,!?'\-:;%$&()/—–஀-௿‌‍]", " ", text)
@@ -1025,16 +1037,18 @@ def make_thumb(subject=""):
 
 
 def main():
-    global CUR_STYLE, CUR_NAME, CHARACTER
-    print(f"generate.py v12 ({CHANNEL_LANG}) | voice {VOICE} rate {TTS_RATE} pitch {TTS_PITCH} | visuals {VISUALS or 'stock'} | "
+    global CUR_STYLE, CUR_NAME, CHARACTER, VOICE, TTS_RATE, TTS_PITCH
+    print(f"generate.py v13 ({CHANNEL_LANG}) | visuals {VISUALS or 'stock'} | "
           f"pexels {'yes' if PEXELS else 'no'} pixabay {'yes' if PIXABAY else 'no'} | trends {'yes' if read_trends() else 'no'}")
     hist = json.loads(HIST.read_text()) if HIST.exists() else []
     data = plan(hist)
+    VOICE, TTS_RATE, TTS_PITCH = pick_voice_for_script(data)
     forced = os.environ.get("CAPTION_STYLE", "").strip().lower()
     pool = [k for k, v in STYLES.items() if v["fx"] != "basic"]
     CUR_NAME = forced if forced in STYLES else random.choice(pool)
     CUR_STYLE = STYLES[CUR_NAME]
     CHARACTER = str(data.get("character", "")).strip()[:300]
+    print("auto-selected voice:", VOICE, TTS_RATE, TTS_PITCH)
     print("caption style:", CUR_NAME, "| character:", CHARACTER, "| countdown numbers on screen:", COUNTDOWN)
     print("hook:", vt(data["scenes"][0]), "| hook check passed:", hook_good(vt(data["scenes"][0])))
 
