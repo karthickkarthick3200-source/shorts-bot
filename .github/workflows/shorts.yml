@@ -43,11 +43,13 @@ jobs:
         run: python generate.py
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          AGNES_API_KEY: ${{ secrets.AGNES_API_KEY }}
           PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           POLLINATIONS_KEY: ${{ secrets.POLLINATIONS_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
           NICHE: ${{ vars.NICHE }}
           VOICE: ${{ vars.VOICE }}
           IMAGE_STYLE: ${{ vars.IMAGE_STYLE }}
