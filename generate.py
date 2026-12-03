@@ -35,13 +35,18 @@ print(f"VOICE IN USE: {VOICE}  rate={TTS_RATE}  pitch={TTS_PITCH}  (VOICE variab
 
 MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash")
 FALLBACK_MODELS = [m.strip() for m in os.environ.get("GEMINI_FALLBACKS", "gemini-3.5-flash-lite,gemini-3.6-flash,gemini-3.1-flash-lite").split(",") if m.strip()]
-PEXELS = os.environ.get("PEXELS_API_KEY", "")
-PIXABAY = os.environ.get("PIXABAY_API_KEY", "")
+PEXELS = os.environ.get("PEXELS_API_KEY", "").strip()
+PIXABAY = os.environ.get("PIXABAY_API_KEY", "").strip()
 VISUALS = os.environ.get("VISUALS", "ai").strip().lower()
 POLL_KEY = os.environ.get("POLLINATIONS_KEY", "").strip()
 POLL_URL = os.environ.get("POLLINATIONS_URL", "").strip() or "https://image.pollinations.ai/prompt/"
 if not POLL_URL.endswith("/"):
     POLL_URL += "/"
+
+BROWSER_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    "Referer": "https://pixabay.com/",
+}
 
 
 def clean_secret(name):
@@ -64,6 +69,7 @@ cf_dead = False
 cf_fail = 0
 used_videos = set()
 used_pb = set()
+used_photos = set()
 pollinations_dead = False
 
 # Smooth scene-to-scene transitions (pixelize removed).
@@ -188,7 +194,7 @@ title (max 70 chars, Thanglish with English tool or game names, clear and honest
 description (1-2 sentences in Thanglish plus one plain English sentence for search, no income claims),
 hashtags (array of 5 strings, no #),
 character (ONE sentence describing a friendly original cartoon main character who appears in most scenes: a person, animal or object with age/colour/clothes, e.g. "a cheeky orange cat wearing round glasses and a yellow hoodie"),
-scenes (array of {n} objects with: "narration_ta" (Tamil script voice text), "caption" (the same sentence in Thanglish), "search_queries" (array of exactly 2 DIFFERENT 2-3 word English queries for real stock footage that fits the scene, e.g. ["typing laptop", "cooking vegetables"]; film-able objects and actions only, never abstract ideas, never people types), "image_prompts" (array of exactly 2 picture descriptions in English. Each must show exactly what that scene says: a concrete subject, an action and a setting, featuring the main character whenever it fits. The two must be DIFFERENT moments or camera angles. Never ask for text, letters, logos or screens with readable words in the pictures))."""
+scenes (array of {n} objects with: "narration_ta" (Tamil script voice text), "caption" (the same sentence in Thanglish), "search_queries" (array of exactly 2 DIFFERENT simple 1-2 word English queries for real stock footage/photos that fit the scene, e.g. ["typing laptop", "cooking vegetables"]; common film-able objects and actions only), "image_prompts" (array of exactly 2 picture descriptions in English. Each must show exactly what that scene says: a concrete subject, an action and a setting, featuring the main character whenever it fits. The two must be DIFFERENT moments or camera angles. Never ask for text, letters, logos or screens with readable words in the pictures))."""
 
 
 RULES_EN = """- Only state facts that are well established and widely documented (textbook or encyclopedia level). If you are not completely sure a fact is true, pick a different fact. Never invent statistics, records, names or sources.
@@ -210,7 +216,7 @@ description (2 short sentences that naturally contain the search words people wo
 hashtags (array of 5 strings, no #: 3 specific to this video's topic and 2 broad ones such as facts, amazingfacts, didyouknow),
 thumb_subject (1-2 plain English words naming the main animal or subject of the whole video, for example "jaguar" or "octopus"; it is used to find the cover photo),
 character (ONE sentence describing the main real animal or subject ONLY if the entire video is about ONE single animal/subject; if the video features multiple different animals or subjects, return an empty string ""),
-scenes (array of {n} objects with: "narration" (spoken English), "caption" (the same sentence), "search_queries" (array of exactly 2 DIFFERENT 2-3 word English queries for real stock footage, e.g. ["octopus swimming", "ocean reef"]; film-able subjects and actions only), "image_prompts" (array of exactly 2 picture descriptions in English. Each must show exactly what that scene says: a concrete subject, an action and a setting, featuring the main subject whenever it fits. The two must be DIFFERENT moments or camera angles. Never ask for text, letters, logos or screens with readable words in the pictures. In scene 1, the FIRST image_prompt must show the exact subject the hook names, close up, so the first frame matches the first spoken words (a hook about a heart stopping shows a heart or a chest, not a wide landscape). That first picture is also the video's thumbnail, so when the video is about an animal it must be a bright, sharp, eye-level close-up of that exact animal with its face clearly visible, centred, with a clean simple background))."""
+scenes (array of {n} objects with: "narration" (spoken English), "caption" (the same sentence), "search_queries" (array of exactly 2 DIFFERENT simple 1-2 word English queries for stock footage and photos, e.g. ["octopus ocean", "coral reef"]; use common everyday nouns that always return stock results, never sci-fi or rare phrases), "image_prompts" (array of exactly 2 picture descriptions in English. Each must show exactly what that scene says: a concrete subject, an action and a setting, featuring the main subject whenever it fits. The two must be DIFFERENT moments or camera angles. Never ask for text, letters, logos or screens with readable words in the pictures. In scene 1, the FIRST image_prompt must show the exact subject the hook names, close up, so the first frame matches the first spoken words (a hook about a heart stopping shows a heart or a chest, not a wide landscape). That first picture is also the video's thumbnail, so when the video is about an animal it must be a bright, sharp, eye-level close-up of that exact animal with its face clearly visible, centred, with a clean simple background))."""
 
 RULES_COMMON = RULES_TA if TA else RULES_EN
 JSON_KEYS = JSON_KEYS_TA if TA else JSON_KEYS_EN
@@ -336,7 +342,7 @@ def plan(hist):
 
 
 # ----------------------------------------------------------------------------------------------
-# Real stock footage (Pexels / Pixabay)
+# Real stock footage & photos (Pexels / Pixabay)
 # ----------------------------------------------------------------------------------------------
 def pexels_clip(query, path):
     if not PEXELS or not query:
@@ -358,7 +364,7 @@ def pexels_clip(query, path):
             used_videos.add(v["id"])
             return True
     except Exception as e:
-        print("pexels failed:", e)
+        print("pexels clip failed:", e)
     return False
 
 
@@ -378,23 +384,28 @@ def pixabay_clip(query, path):
 
     for q in tries:
         try:
-            r = requests.get("https://pixabay.com/api/videos/",
+            r = requests.get("https://pixabay.com/api/videos/", headers=BROWSER_HEADERS,
                              params={"key": PIXABAY, "q": q, "per_page": 20, "safesearch": "true"}, timeout=30)
             r.raise_for_status()
             hits = [h for h in r.json().get("hits", []) if h["id"] not in used_pb and h.get("duration", 0) >= 3]
             random.shuffle(hits)
             hits.sort(key=lambda h: not fits(h))
-            for h in hits[:5]:
+            for h in hits[:4]:
                 v = h.get("videos", {})
                 url = next((v[k]["url"] for k in order if v.get(k, {}).get("url")), None)
                 if not url:
                     continue
-                d = requests.get(url, timeout=180); d.raise_for_status()
+                d = requests.get(url, headers=BROWSER_HEADERS, timeout=180)
+                if d.status_code == 429:
+                    print("pixabay CDN rate-limited (429), skipping pixabay videos")
+                    return False
+                d.raise_for_status()
                 path.write_bytes(d.content)
                 used_pb.add(h["id"])
+                time.sleep(1)
                 return True
         except Exception as e:
-            print("pixabay failed:", e)
+            print("pixabay clip failed:", e)
     return False
 
 
@@ -410,8 +421,63 @@ def get_stock(queries, dur, scene_no):
     return got
 
 
+def pexels_photo(query, path, track_used=True):
+    if not PEXELS or not query:
+        return False
+    try:
+        r = requests.get("https://api.pexels.com/v1/search", headers={"Authorization": PEXELS},
+                         params={"query": query, "orientation": "landscape" if KIND == "long" else "portrait",
+                                 "per_page": 12, "size": "large"}, timeout=30)
+        r.raise_for_status()
+        photos = [ph for ph in r.json().get("photos", []) if not track_used or f"px_{ph['id']}" not in used_photos][:8]
+        random.shuffle(photos)
+        for ph in photos:
+            d = requests.get(ph["src"].get("large2x") or ph["src"]["large"], timeout=60)
+            d.raise_for_status()
+            path.write_bytes(d.content)
+            if track_used:
+                used_photos.add(f"px_{ph['id']}")
+            return True
+    except Exception as e:
+        print("pexels photo failed:", e)
+    return False
+
+
+def pixabay_photo(query, path, track_used=True):
+    if not PIXABAY or not query:
+        return False
+    words = query.split()
+    tries = [query] + ([words[0]] if len(words) > 1 else [])
+    for q in tries:
+        try:
+            r = requests.get("https://pixabay.com/api/", headers=BROWSER_HEADERS,
+                             params={"key": PIXABAY, "q": q, "image_type": "photo",
+                                     "orientation": "horizontal" if KIND == "long" else "vertical",
+                                     "per_page": 15, "safesearch": "true"}, timeout=30)
+            r.raise_for_status()
+            hits = [h for h in r.json().get("hits", []) if not track_used or f"pb_{h['id']}" not in used_photos][:8]
+            random.shuffle(hits)
+            for h in hits:
+                url = h.get("largeImageURL") or h.get("webformatURL")
+                if not url:
+                    continue
+                d = requests.get(url, headers=BROWSER_HEADERS, timeout=60)
+                if d.status_code == 429:
+                    print("pixabay photo CDN rate-limited (429)")
+                    return False
+                d.raise_for_status()
+                path.write_bytes(d.content)
+                if track_used:
+                    used_photos.add(f"pb_{h['id']}")
+                time.sleep(0.5)
+                return True
+        except Exception as e:
+            print("pixabay photo failed:", e)
+    return False
+
+
 # ----------------------------------------------------------------------------------------------
-# AI pictures (fallback)
+# AI pictures + real photo fallback
 # ----------------------------------------------------------------------------------------------
 last_good_image = None
 
@@ -469,7 +535,7 @@ def cf_image(prompt, path):
     return False
 
 
-def make_image(prompt, path):
+def make_image(prompt, path, fallback_query=""):
     global last_good_image, pollinations_dead
     full = ((CHARACTER + ", ") if CHARACTER else "") + prompt + ", " + STYLE_SUFFIX
     if cf_image(full, path):
@@ -477,26 +543,31 @@ def make_image(prompt, path):
         return True
     if not pollinations_dead:
         headers = {"Authorization": f"Bearer {POLL_KEY}"} if POLL_KEY else {}
-        for attempt in range(3):
+        for attempt in range(2):
             try:
                 u = (POLL_URL + urllib.parse.quote(full)
                      + f"?width={W}&height={H}&nologo=true&seed={random.randint(1, 10**6)}")
-                r = requests.get(u, headers=headers, timeout=90)
+                r = requests.get(u, headers=headers, timeout=60)
                 if r.status_code in (401, 402, 403):
-                    print(f"pollinations refused ({r.status_code}); not using it again this run")
+                    print(f"pollinations refused ({r.status_code}); switching to stock photo fallback")
                     pollinations_dead = True
                     break
                 r.raise_for_status()
                 if r.headers.get("content-type", "").startswith("image"):
                     path.write_bytes(r.content); last_good_image = path; return True
             except Exception as e:
-                print("image retry:", e); time.sleep(6 * (attempt + 1))
+                print("image retry:", e); time.sleep(3 * (attempt + 1))
+    # Free real photo fallback (animated with zoompan) when AI image quotas are exhausted
+    q = fallback_query.strip() or " ".join(re.findall(r"[A-Za-z]{3,}", prompt)[:2])
+    if pexels_photo(q, path) or pixabay_photo(q, path):
+        last_good_image = path
+        return True
     return False
 
 
 def ai_images_available():
     cf_ok = bool(CF_ACCOUNT and CF_TOKEN) and not cf_dead
-    return cf_ok or not pollinations_dead
+    return cf_ok or not pollinations_dead or bool(PEXELS) or bool(PIXABAY)
 
 
 def duration(path):
@@ -559,7 +630,6 @@ def synth_scenes(texts):
 
     scene_word_counts = [len(t.split()) for t in cleaned]
     if len(words) >= sum(scene_word_counts) * 0.7 and len(words) >= len(cleaned):
-        # Map each scene's words proportionally across the detected word boundaries
         total_spoken_tokens = sum(scene_word_counts)
         idx = 0
         results = []
@@ -589,7 +659,6 @@ def synth_scenes(texts):
             print("Voice synthesized in single continuous pass")
             return results
 
-    # Fallback: per-scene TTS
     print("Falling back to per-scene TTS")
     out = []
     for i, t in enumerate(cleaned):
@@ -824,9 +893,10 @@ def render_clip(i, sc, dur, ass):
             if k > 0 and not ai_images_available():
                 break
             ip = OUT / f"{i}_{k}.jpg"
-            if make_image(p, ip):
+            fb_q = qs[k] if k < len(qs) else (qs[0] if qs else "")
+            if make_image(p, ip, fb_q):
                 imgs.append(ip)
-                time.sleep(1)
+                time.sleep(0.5)
         if imgs:
             build_shots(imgs, dur + 0.2, aud, sub, clip, i)
             return True
@@ -839,6 +909,14 @@ def render_clip(i, sc, dur, ass):
                 return clip
         except Exception as e:
             print(f"{step.__name__} failed for scene {i}:", e)
+    # Broad stock video/photo fallback before plain gradient
+    try:
+        vids = get_stock(["nature", "earth space", "science"], dur, i)
+        if vids:
+            build_stock(vids, dur + 0.2, aud, sub, clip)
+            return clip
+    except Exception as e:
+        print("broad stock failed:", e)
     try:
         gradient_video(prompts[0], dur, aud, sub, clip)
     except Exception as e:
@@ -917,37 +995,18 @@ def trim_tail(aud):
         print("trim_tail skipped:", e)
 
 
-def pexels_photo(query, path):
-    if not PEXELS or not query:
-        return False
-    try:
-        r = requests.get("https://api.pexels.com/v1/search", headers={"Authorization": PEXELS},
-                         params={"query": query, "orientation": "landscape" if KIND == "long" else "portrait",
-                                 "per_page": 10, "size": "large"}, timeout=30)
-        r.raise_for_status()
-        photos = r.json().get("photos", [])[:6]
-        random.shuffle(photos)
-        for ph in photos:
-            d = requests.get(ph["src"].get("large2x") or ph["src"]["large"], timeout=60)
-            d.raise_for_status()
-            path.write_bytes(d.content)
-            return True
-    except Exception as e:
-        print("pexels photo failed:", e)
-    return False
-
-
 def make_thumb(subject=""):
     try:
         from PIL import Image, ImageOps
         im = None
         ph = OUT / "thumb_photo.jpg"
-        if pexels_photo(str(subject).strip(), ph):
+        q = str(subject).strip()
+        if pexels_photo(q, ph, track_used=False) or pixabay_photo(q, ph, track_used=False):
             im = Image.open(ph).convert("RGB")
-            print("cover: Pexels photo of", subject)
+            print("cover: stock photo of", q)
         elif (OUT / "0_0.jpg").exists():
             im = Image.open(OUT / "0_0.jpg").convert("RGB")
-            print("cover: first AI picture")
+            print("cover: first scene picture")
         else:
             fr = OUT / "thumb_frame.jpg"
             run(["ffmpeg", "-y", "-loglevel", "error", "-ss", "0.5", "-i", str(OUT / "final.mp4"),
@@ -955,8 +1014,8 @@ def make_thumb(subject=""):
             im = Image.open(fr).convert("RGB")
             print("cover: video frame")
         im = ImageOps.fit(im, (W, H), method=Image.LANCZOS)
-        for q in (92, 85, 75, 65):
-            im.save(OUT / "thumb.jpg", "JPEG", quality=q)
+        for q_val in (92, 85, 75, 65):
+            im.save(OUT / "thumb.jpg", "JPEG", quality=q_val)
             if (OUT / "thumb.jpg").stat().st_size < 1_900_000:
                 break
     except BaseException as e:
@@ -965,7 +1024,7 @@ def make_thumb(subject=""):
 
 def main():
     global CUR_STYLE, CUR_NAME, CHARACTER
-    print(f"generate.py v10 ({CHANNEL_LANG}) | voice {VOICE} rate {TTS_RATE} pitch {TTS_PITCH} | visuals {VISUALS or 'stock'} | "
+    print(f"generate.py v11 ({CHANNEL_LANG}) | voice {VOICE} rate {TTS_RATE} pitch {TTS_PITCH} | visuals {VISUALS or 'stock'} | "
           f"pexels {'yes' if PEXELS else 'no'} pixabay {'yes' if PIXABAY else 'no'} | trends {'yes' if read_trends() else 'no'}")
     hist = json.loads(HIST.read_text()) if HIST.exists() else []
     data = plan(hist)
