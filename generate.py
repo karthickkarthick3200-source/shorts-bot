@@ -37,9 +37,9 @@ MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash")
 FALLBACK_MODELS = [m.strip() for m in os.environ.get("GEMINI_FALLBACKS", "gemini-3.5-flash-lite,gemini-3.6-flash,gemini-3.1-flash-lite").split(",") if m.strip()]
 PEXELS = os.environ.get("PEXELS_API_KEY", "")
 PIXABAY = os.environ.get("PIXABAY_API_KEY", "")
-# VISUALS=stock (default): real moving stock clips first, then AI pictures, then gradient.
-# VISUALS=ai: AI pictures first (old behaviour).
-VISUALS = os.environ.get("VISUALS", "stock").strip().lower()
+# VISUALS=ai (default): AI pictures that match each scene first, then stock clips, then gradient.
+# VISUALS=stock: real moving stock clips first (they often do not match the narration).
+VISUALS = os.environ.get("VISUALS", "ai").strip().lower()
 # Optional: a free Pollinations key (sent as a Bearer token) and a custom endpoint if their docs change.
 POLL_KEY = os.environ.get("POLLINATIONS_KEY", "").strip()
 POLL_URL = os.environ.get("POLLINATIONS_URL", "").strip() or "https://image.pollinations.ai/prompt/"
@@ -212,6 +212,7 @@ JSON_KEYS_EN = """Return ONLY JSON with keys:
 title (max 70 chars, a curiosity title that is clear and true, no clickbait),
 description (2 short sentences that naturally contain the search words people would type, no income claims),
 hashtags (array of 5 strings, no #: 3 specific to this video's topic and 2 broad ones such as facts, amazingfacts, didyouknow),
+thumb_subject (1-2 plain English words naming the main animal or subject of the whole video, for example "jaguar" or "octopus"; it is used to find the cover photo),
 character (ONE sentence describing the main real animal or subject that appears in most scenes, with realistic detail, e.g. "an adult male lion with a thick dark mane standing in golden savanna grass"),
 scenes (array of {n} objects with: "narration" (spoken English), "caption" (the same sentence), "search_queries" (array of exactly 2 DIFFERENT 2-3 word English queries for real stock footage, e.g. ["octopus swimming", "ocean reef"]; film-able subjects and actions only), "image_prompts" (array of exactly 2 picture descriptions in English. Each must show exactly what that scene says: a concrete subject, an action and a setting, featuring the main subject whenever it fits. The two must be DIFFERENT moments or camera angles. Never ask for text, letters, logos or screens with readable words in the pictures. In scene 1, the FIRST image_prompt must show the exact subject the hook names, close up, so the first frame matches the first spoken words (a hook about a heart stopping shows a heart or a chest, not a wide landscape). That first picture is also the video's thumbnail, so when the video is about an animal it must be a bright, sharp, eye-level close-up of that exact animal with its face clearly visible, centred, with a clean simple background))."""
 
@@ -625,7 +626,7 @@ def fx_glitch(ch, s, e):
 
 def fx_tech(ch, s, e):
     t = f"{{{pos_tag()}\\1c{WHT}&\\t(0,220,\\1c{CYN}&)\\fad(40,0)}}"
-    return [D(0, s, e, t + "[ " + " ".join(w[2] for w in ch) + " ]")]
+    return [D(0, s, e, t + " ".join(w[2] for w in ch))]
 
 
 def fx_karaoke(ch, s, e):
@@ -851,18 +852,46 @@ def trim_tail(aud):
         print("trim_tail skipped:", e)
 
 
-def make_thumb():
-    """Thumbnail = the first picture of scene 1, which shows the animal the hook is about. Never breaks the run."""
+def pexels_photo(query, path):
+    """A real, sharp photo of the video's main subject for the cover. Returns True when saved."""
+    if not PEXELS or not query:
+        return False
     try:
-        from PIL import Image
-        src = OUT / "0_0.jpg"
-        if src.exists():
-            im = Image.open(src).convert("RGB")
+        r = requests.get("https://api.pexels.com/v1/search", headers={"Authorization": PEXELS},
+                         params={"query": query, "orientation": "landscape" if KIND == "long" else "portrait",
+                                 "per_page": 10, "size": "large"}, timeout=30)
+        r.raise_for_status()
+        photos = r.json().get("photos", [])[:6]
+        random.shuffle(photos)
+        for ph in photos:
+            d = requests.get(ph["src"].get("large2x") or ph["src"]["large"], timeout=60)
+            d.raise_for_status()
+            path.write_bytes(d.content)
+            return True
+    except Exception as e:
+        print("pexels photo failed:", e)
+    return False
+
+
+def make_thumb(subject=""):
+    """Cover = a real photo of the main subject (Pexels). Falls back to the first AI picture of scene 1, then to a video frame."""
+    try:
+        from PIL import Image, ImageOps
+        im = None
+        ph = OUT / "thumb_photo.jpg"
+        if pexels_photo(str(subject).strip(), ph):
+            im = Image.open(ph).convert("RGB")
+            print("cover: Pexels photo of", subject)
+        elif (OUT / "0_0.jpg").exists():
+            im = Image.open(OUT / "0_0.jpg").convert("RGB")
+            print("cover: first AI picture")
         else:   # stock-video or gradient fallback: grab a frame from the finished video
             fr = OUT / "thumb_frame.jpg"
             run(["ffmpeg", "-y", "-loglevel", "error", "-ss", "0.5", "-i", str(OUT / "final.mp4"),
                  "-frames:v", "1", str(fr)])
             im = Image.open(fr).convert("RGB")
+            print("cover: video frame")
+        im = ImageOps.fit(im, (W, H), method=Image.LANCZOS)
         for q in (92, 85, 75, 65):   # YouTube thumbnails must be under 2 MB
             im.save(OUT / "thumb.jpg", "JPEG", quality=q)
             if (OUT / "thumb.jpg").stat().st_size < 1_900_000:
@@ -904,7 +933,7 @@ def main():
     run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(lst),
          "-c", "copy", str(joined)])
     add_music(joined, OUT / "final.mp4")
-    make_thumb()
+    make_thumb(data.get("thumb_subject", ""))
     tags = " ".join("#" + t.replace(" ", "") for t in data.get("hashtags", []))
     shorts_tag = " #Shorts" if KIND == "short" else ""
     meta = {"title": data["title"][:95], "description": f"{data['description']}\n\n{tags}{shorts_tag}",
