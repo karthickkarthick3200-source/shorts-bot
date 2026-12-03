@@ -203,7 +203,7 @@ RULES_EN = """- Only state facts that are well established and widely documented
 - Original script only. Never copy another creator.
 - narration is plain spoken English that viewers anywhere can follow: short sentences, simple everyday words, curious and friendly. No emojis, no stage directions, no symbols.
 - caption is the SAME sentence as narration, copied exactly.
-- Scene 1 is a hook of AT MOST 10 words: a surprising true statement or a curious question the video answers. No greeting, no 'welcome', no channel name.
+- Scene 1 is a spoken hook of AT MOST 20 words (about 6 seconds). It says 'you' or 'your' within the first 6 words, names a real stake or surprise (for example 'You'd die if...'), and ends on a 'why' or 'how' question that the video answers. It may use a digit for a true count (for example '1 heart', '3 hearts'). No greeting, no 'welcome', no channel name, and never give away the answer in the hook.
 - The last scene ends with a short line that loops back to the hook, so the video feels like it starts again."""
 
 JSON_KEYS_EN = """Return ONLY JSON with keys:
@@ -211,7 +211,7 @@ title (max 70 chars, a curiosity title that is clear and true, no clickbait),
 description (2 short sentences that naturally contain the search words people would type, no income claims),
 hashtags (array of 5 strings, no #: 3 specific to this video's topic and 2 broad ones such as facts, amazingfacts, didyouknow),
 character (ONE sentence describing the main real animal or subject that appears in most scenes, with realistic detail, e.g. "an adult male lion with a thick dark mane standing in golden savanna grass"),
-scenes (array of {n} objects with: "narration" (spoken English), "caption" (the same sentence), "search_queries" (array of exactly 2 DIFFERENT 2-3 word English queries for real stock footage, e.g. ["octopus swimming", "ocean reef"]; film-able subjects and actions only), "image_prompts" (array of exactly 2 picture descriptions in English. Each must show exactly what that scene says: a concrete subject, an action and a setting, featuring the main subject whenever it fits. The two must be DIFFERENT moments or camera angles. Never ask for text, letters, logos or screens with readable words in the pictures))."""
+scenes (array of {n} objects with: "narration" (spoken English), "caption" (the same sentence), "search_queries" (array of exactly 2 DIFFERENT 2-3 word English queries for real stock footage, e.g. ["octopus swimming", "ocean reef"]; film-able subjects and actions only), "image_prompts" (array of exactly 2 picture descriptions in English. Each must show exactly what that scene says: a concrete subject, an action and a setting, featuring the main subject whenever it fits. The two must be DIFFERENT moments or camera angles. Never ask for text, letters, logos or screens with readable words in the pictures. In scene 1, the FIRST image_prompt must show the exact subject the hook names, close up, so the first frame matches the first spoken words (a hook about a heart stopping shows a heart or a chest, not a wide landscape)))."""
 
 RULES_COMMON = RULES_TA if TA else RULES_EN
 JSON_KEYS = JSON_KEYS_TA if TA else JSON_KEYS_EN
@@ -253,7 +253,7 @@ Rules:
 Do NOT reuse any of these earlier titles: {recent}.
 Format for this video: {fmt}.
 Rules:
-- Exactly 6 scenes. Each {VK} is {WS} words, short sentences, ONE idea per scene. Scene 1 is at most 10 words.
+- Exactly 6 scenes. Each {VK} is {WS} words, short sentences, ONE idea per scene. Scene 1 is at most 20 words (the hook rule below).
 - Scenes 2-5 each give ONE true, surprising fact that builds on the hook, in a fast, curious tone.
 - Scene 6 loops back to the hook in one short line.
 {RULES_COMMON}
@@ -268,7 +268,7 @@ def length_ok(data):
     """Strict check on scene count, spoken length (Tamil is about 2.2 words per second) and the hook length."""
     scenes = data["scenes"]
     words = sum(nwords(vt(sc)) for sc in scenes)
-    hook_ok = nwords(vt(scenes[0])) <= 12
+    hook_ok = nwords(vt(scenes[0])) <= 20
     if KIND == "long":
         return 18 <= len(scenes) <= 26 and (380 if TA else 540) <= words <= (700 if TA else 780) and hook_ok
     return 5 <= len(scenes) <= 7 and (45 if TA else 55) <= words <= (85 if TA else 90) and hook_ok
@@ -836,6 +836,19 @@ def add_music(video, final):
          "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-shortest", str(final)])
 
 
+def trim_tail(aud):
+    """Cut trailing silence so the Short ends on the last word and loops straight back into the hook."""
+    tmp = aud.with_name(aud.stem + "_t.mp3")
+    try:
+        run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(aud), "-af",
+             "areverse,silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.05,areverse",
+             str(tmp)])
+        if tmp.exists() and tmp.stat().st_size > 0 and duration(tmp) > 1:
+            tmp.replace(aud)
+    except BaseException as e:   # a failed trim must never break the run
+        print("trim_tail skipped:", e)
+
+
 def main():
     global CUR_STYLE, CUR_NAME, CHARACTER
     print(f"generate.py v8 ({CHANNEL_LANG}) | voice {VOICE} rate {TTS_RATE} pitch {TTS_PITCH} | visuals {VISUALS or 'stock'} | "
@@ -856,6 +869,8 @@ def main():
         voice_text = sc.get("narration_ta") or sc.get("narration", "")
         caption = sc.get("caption") or voice_text
         words = asyncio.run(tts(voice_text, aud))
+        if i == len(data["scenes"]) - 1 and KIND == "short":
+            trim_tail(aud)
         dur = duration(aud)
         write_ass(words, caption, dur, ass)
         total += dur
