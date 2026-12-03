@@ -52,7 +52,7 @@ BROWSER_HEADERS = {
 def clean_secret(name):
     """First word of a GitHub secret: survives stray spaces, line breaks and a pasted 'Bearer' prefix."""
     raw = os.environ.get(name, "")
-    m = re.search(r"[Bb]earer\s+([A-Za-z0-9_\-]{20,})", raw)
+    m = re.search(r"[Bb]earer\s+([A-Za-z0-9_\-\.]{16,})", raw)
     if m:
         return m.group(1)
     parts = [x for x in raw.split() if x.lower() not in ("bearer", "authorization:")]
@@ -61,6 +61,10 @@ def clean_secret(name):
 
 CF_ACCOUNT = clean_secret("CLOUDFLARE_ACCOUNT_ID")
 CF_TOKEN = clean_secret("CLOUDFLARE_API_TOKEN")
+AGNES_KEY = clean_secret("AGNES_API_KEY")
+AGNES_BASE = os.environ.get("AGNES_BASE_URL", "https://apihub.agnes-ai.com/v1").strip().rstrip("/")
+AGNES_VIDEO_MODEL = os.environ.get("AGNES_VIDEO_MODEL", "agnes-video-2.5-flash").strip()
+AGNES_SCENES = os.environ.get("AGNES_SCENES", "0,2").strip().lower()  # default: Scene 1 (hook) & Scene 3 to preserve free quota
 STYLE_SUFFIX = os.environ.get("IMAGE_STYLE", "").strip() or (
     "3D Pixar-style cartoon illustration, vibrant saturated colors, expressive characters, "
     "soft cinematic lighting, highly detailed, no text, no letters, no watermark")
@@ -68,6 +72,7 @@ CHARACTER = ""
 THUMB_SUBJECT = ""
 cf_dead = False
 cf_fail = 0
+agnes_dead = not bool(AGNES_KEY)
 used_videos = set()
 used_pb = set()
 used_photos = set()
@@ -356,6 +361,81 @@ def plan(hist):
             return best
         print(f"{model} gave no usable script, trying next model")
     raise SystemExit("LLM failed on all models")
+
+
+# ----------------------------------------------------------------------------------------------
+# Agnes AI Video 2.5 Flash (async text-to-video)
+# ----------------------------------------------------------------------------------------------
+def agnes_wanted_for_scene(scene_no):
+    if agnes_dead or not AGNES_KEY:
+        return False
+    if AGNES_SCENES in ("all", "*", "yes", "true"):
+        return True
+    allowed = {int(x) for x in re.findall(r"\d+", AGNES_SCENES)}
+    return scene_no in allowed
+
+
+def agnes_video_clip(prompt, path):
+    global agnes_dead
+    if agnes_dead or not AGNES_KEY:
+        return False
+    headers = {"Authorization": f"Bearer {AGNES_KEY}", "Content-Type": "application/json"}
+    full = ((CHARACTER + ", ") if CHARACTER else "") + prompt + ", " + STYLE_SUFFIX
+    payload = {
+        "model": AGNES_VIDEO_MODEL,
+        "prompt": full[:1000],
+        "aspect_ratio": "16:9" if KIND == "long" else "9:16",
+        "duration": 5,
+    }
+    try:
+        r = requests.post(f"{AGNES_BASE}/videos", headers=headers, json=payload, timeout=45)
+        if r.status_code in (401, 402, 403):
+            print(f"agnes refused ({r.status_code}): check AGNES_API_KEY / balance; disabling for run")
+            agnes_dead = True
+            return False
+        if r.status_code == 429:
+            print("agnes rate/quota limit (429); switching off for this run")
+            agnes_dead = True
+            return False
+        r.raise_for_status()
+        res = r.json()
+        task_id = res.get("id") or res.get("task_id") or res.get("video_id") or (res.get("data") or {}).get("id")
+        if not task_id:
+            print("agnes unexpected create response:", str(res)[:200])
+            return False
+        print(f"agnes task submitted: {task_id}")
+        for _ in range(36):  # poll up to ~3 minutes (36 * 5s)
+            time.sleep(5)
+            pr = requests.get(f"{AGNES_BASE}/videos/{task_id}", headers=headers, timeout=30)
+            if pr.status_code == 429:
+                time.sleep(5)
+                continue
+            pr.raise_for_status()
+            pdata = pr.json()
+            inner = pdata.get("data") if isinstance(pdata.get("data"), dict) else pdata
+            status = str(inner.get("status") or pdata.get("status") or "").lower()
+            if status in ("succeeded", "completed", "success", "done"):
+                v_url = (inner.get("video_url") or inner.get("url")
+                         or (inner.get("output") or {}).get("video_url")
+                         or (inner.get("output") or {}).get("url")
+                         or pdata.get("video_url") or pdata.get("url"))
+                if not v_url and isinstance(inner.get("videos"), list) and inner["videos"]:
+                    v_url = inner["videos"][0].get("url")
+                if not v_url:
+                    print("agnes succeeded but no video url found:", str(pdata)[:200])
+                    return False
+                vd = requests.get(v_url, timeout=120)
+                vd.raise_for_status()
+                path.write_bytes(vd.content)
+                print(f"agnes video downloaded ({path.stat().st_size // 1024} KB)")
+                return True
+            if status in ("failed", "error", "canceled", "cancelled"):
+                print("agnes task failed:", inner.get("error") or inner.get("message") or status)
+                return False
+        print("agnes task timed out after 180s")
+    except Exception as e:
+        print("agnes video failed:", e)
+    return False
 
 
 # ----------------------------------------------------------------------------------------------
@@ -921,6 +1001,15 @@ def render_clip(i, sc, dur, ass):
     prompts = [p for p in prompts if p][:3] or [sc.get("narration_ta", "abstract background")]
     qs = [q for q in (sc.get("search_queries") or []) if q] or ([sc["search_query"]] if sc.get("search_query") else [])
 
+    def agnes():
+        if not agnes_wanted_for_scene(i):
+            return False
+        vp = OUT / f"{i}_agnes.mp4"
+        if agnes_video_clip(prompts[0], vp):
+            build_stock([vp], dur + 0.2, aud, sub, clip)
+            return True
+        return False
+
     def stock():
         vids = get_stock(qs, dur, i) if qs else []
         if vids:
@@ -945,7 +1034,7 @@ def render_clip(i, sc, dur, ass):
             return True
         return False
 
-    order = [ai, stock] if VISUALS == "ai" else [stock, ai]
+    order = [agnes, ai, stock] if VISUALS == "ai" else [agnes, stock, ai]
     for step in order:
         try:
             if step():
@@ -1067,7 +1156,7 @@ def make_thumb(subject=""):
 
 def main():
     global CUR_STYLE, CUR_NAME, CHARACTER, THUMB_SUBJECT, VOICE, TTS_RATE, TTS_PITCH
-    print(f"generate.py v15 ({CHANNEL_LANG}) | visuals {VISUALS or 'stock'} | "
+    print(f"generate.py v16 ({CHANNEL_LANG}) | visuals {VISUALS or 'stock'} | agnes {'yes' if AGNES_KEY else 'no'} | "
           f"pexels {'yes' if PEXELS else 'no'} pixabay {'yes' if PIXABAY else 'no'} | trends {'yes' if read_trends() else 'no'}")
     hist = json.loads(HIST.read_text()) if HIST.exists() else []
     data = plan(hist)
