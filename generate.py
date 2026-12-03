@@ -23,7 +23,7 @@ NICHE = os.environ.get("NICHE", "").strip() or (DEFAULT_NICHE if TA else DEFAULT
 
 # ---- Voice: free Edge voices. A voice variable of the wrong language is ignored on purpose. ----
 TAMIL_VOICES = ["ta-IN-PallaviNeural", "ta-IN-ValluvarNeural"] if TA else ["en-US-JennyNeural", "en-US-AriaNeural"]
-_v = os.environ.get("VOICE", "").strip()
+_v = os.environ.get("VOICE" if TA else "VOICE_EN", "").strip()   # English uses VOICE_EN, so an old male VOICE variable is ignored
 VOICE = _v if _v.startswith("ta-" if TA else "en-") else TAMIL_VOICES[0]
 if _v and VOICE != _v:
     print(f"VOICE variable '{_v}' does not match CHANNEL_LANG={CHANNEL_LANG}, using {VOICE} instead")
@@ -213,7 +213,7 @@ title (max 70 chars, a curiosity title that is clear and true, no clickbait),
 description (2 short sentences that naturally contain the search words people would type, no income claims),
 hashtags (array of 5 strings, no #: 3 specific to this video's topic and 2 broad ones such as facts, amazingfacts, didyouknow),
 character (ONE sentence describing the main real animal or subject that appears in most scenes, with realistic detail, e.g. "an adult male lion with a thick dark mane standing in golden savanna grass"),
-scenes (array of {n} objects with: "narration" (spoken English), "caption" (the same sentence), "search_queries" (array of exactly 2 DIFFERENT 2-3 word English queries for real stock footage, e.g. ["octopus swimming", "ocean reef"]; film-able subjects and actions only), "image_prompts" (array of exactly 2 picture descriptions in English. Each must show exactly what that scene says: a concrete subject, an action and a setting, featuring the main subject whenever it fits. The two must be DIFFERENT moments or camera angles. Never ask for text, letters, logos or screens with readable words in the pictures. In scene 1, the FIRST image_prompt must show the exact subject the hook names, close up, so the first frame matches the first spoken words (a hook about a heart stopping shows a heart or a chest, not a wide landscape)))."""
+scenes (array of {n} objects with: "narration" (spoken English), "caption" (the same sentence), "search_queries" (array of exactly 2 DIFFERENT 2-3 word English queries for real stock footage, e.g. ["octopus swimming", "ocean reef"]; film-able subjects and actions only), "image_prompts" (array of exactly 2 picture descriptions in English. Each must show exactly what that scene says: a concrete subject, an action and a setting, featuring the main subject whenever it fits. The two must be DIFFERENT moments or camera angles. Never ask for text, letters, logos or screens with readable words in the pictures. In scene 1, the FIRST image_prompt must show the exact subject the hook names, close up, so the first frame matches the first spoken words (a hook about a heart stopping shows a heart or a chest, not a wide landscape). That first picture is also the video's thumbnail, so when the video is about an animal it must be a bright, sharp, eye-level close-up of that exact animal with its face clearly visible, centred, with a clean simple background))."""
 
 RULES_COMMON = RULES_TA if TA else RULES_EN
 JSON_KEYS = JSON_KEYS_TA if TA else JSON_KEYS_EN
@@ -851,6 +851,26 @@ def trim_tail(aud):
         print("trim_tail skipped:", e)
 
 
+def make_thumb():
+    """Thumbnail = the first picture of scene 1, which shows the animal the hook is about. Never breaks the run."""
+    try:
+        from PIL import Image
+        src = OUT / "0_0.jpg"
+        if src.exists():
+            im = Image.open(src).convert("RGB")
+        else:   # stock-video or gradient fallback: grab a frame from the finished video
+            fr = OUT / "thumb_frame.jpg"
+            run(["ffmpeg", "-y", "-loglevel", "error", "-ss", "0.5", "-i", str(OUT / "final.mp4"),
+                 "-frames:v", "1", str(fr)])
+            im = Image.open(fr).convert("RGB")
+        for q in (92, 85, 75, 65):   # YouTube thumbnails must be under 2 MB
+            im.save(OUT / "thumb.jpg", "JPEG", quality=q)
+            if (OUT / "thumb.jpg").stat().st_size < 1_900_000:
+                break
+    except BaseException as e:
+        print("thumbnail skipped:", e)
+
+
 def main():
     global CUR_STYLE, CUR_NAME, CHARACTER
     print(f"generate.py v8 ({CHANNEL_LANG}) | voice {VOICE} rate {TTS_RATE} pitch {TTS_PITCH} | visuals {VISUALS or 'stock'} | "
@@ -884,6 +904,7 @@ def main():
     run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(lst),
          "-c", "copy", str(joined)])
     add_music(joined, OUT / "final.mp4")
+    make_thumb()
     tags = " ".join("#" + t.replace(" ", "") for t in data.get("hashtags", []))
     shorts_tag = " #Shorts" if KIND == "short" else ""
     meta = {"title": data["title"][:95], "description": f"{data['description']}\n\n{tags}{shorts_tag}",
@@ -894,6 +915,7 @@ def main():
     (OUT / "script.txt").write_text(script_text, encoding="utf-8")
     print("----- SCRIPT -----\n" + script_text + "------------------")
     HIST.write_text(json.dumps((hist + [data["title"]])[-100:], ensure_ascii=False), encoding="utf-8")
+    print(f"Voice used: {VOICE}  rate {TTS_RATE}  pitch {TTS_PITCH}")
     print(f"Done ({KIND}, {total:.0f}s):", meta["title"])
 
 
