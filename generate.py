@@ -230,7 +230,7 @@ JSON_KEYS_EN = """Return ONLY JSON with keys:
 title (max 70 chars, a curiosity title that is clear and true, no clickbait),
 description (2 short sentences that naturally contain the search words people would type, no income claims),
 hashtags (array of 5 strings, no #: 3 specific to this video's topic and 2 broad ones such as facts, amazingfacts, didyouknow),
-thumb_subject (1-2 plain English words naming the main animal or subject of the whole video, for example "jaguar" or "octopus"; it is used to find the cover photo),
+thumb_subject (1 plain English noun naming the main animal or subject of the whole video, for example "jaguar" or "octopus"; it is used to find the cover photo),
 character (ONE sentence describing the main real animal or subject ONLY if the entire video is about ONE single animal/subject; if the video features multiple different animals or subjects, return an empty string ""),
 scenes (array of {n} objects with: "narration" (spoken English), "caption" (the same sentence), "search_queries" (array of exactly 2 DIFFERENT simple 1-2 word English queries for stock footage and photos that BOTH include the exact animal or subject name, e.g. ["fruit bat", "bat flying"]; use common everyday nouns that always return stock results, never sci-fi or rare phrases), "image_prompts" (array of exactly 2 picture descriptions in English. Each must show exactly what that scene says: a concrete subject, an action and a setting, featuring the main subject whenever it fits. The two must be DIFFERENT moments or camera angles. Never ask for text, letters, logos or screens with readable words in the pictures. In scene 1, the FIRST image_prompt must show the exact subject the hook names, close up, so the first frame matches the first spoken words (a hook about a heart stopping shows a heart or a chest, not a wide landscape). That first picture is also the video's thumbnail, so when the video is about an animal it must be a bright, sharp, eye-level close-up of that exact animal with its face clearly visible, centred, with a clean simple background))."""
 
@@ -364,7 +364,7 @@ def plan(hist):
 
 
 # ----------------------------------------------------------------------------------------------
-# Agnes AI Video 2.5 Flash (async text-to-video)
+# Agnes AI Video 2.5 Flash (supports both /v1/videos and OpenAI-compatible /v1/chat/completions)
 # ----------------------------------------------------------------------------------------------
 def agnes_wanted_for_scene(scene_no):
     if agnes_dead or not AGNES_KEY:
@@ -373,6 +373,44 @@ def agnes_wanted_for_scene(scene_no):
         return True
     allowed = {int(x) for x in re.findall(r"\d+", AGNES_SCENES)}
     return scene_no in allowed
+
+
+def _download_agnes_url(v_url, path):
+    vd = requests.get(v_url, timeout=120)
+    vd.raise_for_status()
+    path.write_bytes(vd.content)
+    print(f"agnes video downloaded ({path.stat().st_size // 1024} KB)")
+    return True
+
+
+def _agnes_via_chat(full_prompt, path):
+    global agnes_dead
+    headers = {"Authorization": f"Bearer {AGNES_KEY}", "Content-Type": "application/json"}
+    aspect = "16:9" if KIND == "long" else "9:16"
+    payload = {
+        "model": AGNES_VIDEO_MODEL,
+        "messages": [{"role": "user", "content": f"Generate a {aspect} vertical video: {full_prompt[:900]}"}],
+    }
+    r = requests.post(f"{AGNES_BASE}/chat/completions", headers=headers, json=payload, timeout=180)
+    if r.status_code in (401, 402, 403, 429):
+        print(f"agnes chat refused ({r.status_code}): {r.text[:200]}")
+        agnes_dead = True
+        return False
+    if not r.ok:
+        print(f"agnes chat error ({r.status_code}): {r.text[:250]}")
+        return False
+    res = r.json()
+    choice = (res.get("choices") or [{}])[0].get("message") or {}
+    content = str(choice.get("content") or "")
+    v_url = choice.get("video_url") or choice.get("url")
+    if not v_url:
+        m = re.search(r"https?://[^\s)\"'>]+\.(?:mp4|mov|webm)(?:\?[^\s)\"'>]+)?", content, re.I)
+        if m:
+            v_url = m.group(0)
+    if v_url:
+        return _download_agnes_url(v_url, path)
+    print("agnes chat returned no video URL:", content[:220])
+    return False
 
 
 def agnes_video_clip(prompt, path):
@@ -390,13 +428,16 @@ def agnes_video_clip(prompt, path):
     try:
         r = requests.post(f"{AGNES_BASE}/videos", headers=headers, json=payload, timeout=45)
         if r.status_code in (401, 402, 403):
-            print(f"agnes refused ({r.status_code}): check AGNES_API_KEY / balance; disabling for run")
+            print(f"agnes refused ({r.status_code}): {r.text[:200]}; disabling for run")
             agnes_dead = True
             return False
         if r.status_code == 429:
             print("agnes rate/quota limit (429); switching off for this run")
             agnes_dead = True
             return False
+        if r.status_code in (400, 404, 405):
+            print(f"agnes /videos returned {r.status_code} ({r.text[:160]}); trying /chat/completions")
+            return _agnes_via_chat(full, path)
         r.raise_for_status()
         res = r.json()
         task_id = res.get("id") or res.get("task_id") or res.get("video_id") or (res.get("data") or {}).get("id")
@@ -424,11 +465,7 @@ def agnes_video_clip(prompt, path):
                 if not v_url:
                     print("agnes succeeded but no video url found:", str(pdata)[:200])
                     return False
-                vd = requests.get(v_url, timeout=120)
-                vd.raise_for_status()
-                path.write_bytes(vd.content)
-                print(f"agnes video downloaded ({path.stat().st_size // 1024} KB)")
-                return True
+                return _download_agnes_url(v_url, path)
             if status in ("failed", "error", "canceled", "cancelled"):
                 print("agnes task failed:", inner.get("error") or inner.get("message") or status)
                 return False
@@ -441,6 +478,29 @@ def agnes_video_clip(prompt, path):
 # ----------------------------------------------------------------------------------------------
 # Real stock footage & photos (Pexels / Pixabay)
 # ----------------------------------------------------------------------------------------------
+PIXABAY_BAD_TAGS = {"sofa", "couch", "living room", "bedroom", "furniture", "interior", "bread", "bakery", "pastry", "sparkler"}
+
+
+def _pixabay_queries(query):
+    """Pixabay treats spaces as OR, so keep queries tight and anchored to THUMB_SUBJECT."""
+    out = []
+    if THUMB_SUBJECT:
+        # Use last word of THUMB_SUBJECT if 2 words (e.g. "space plants" -> "plants") + full phrase
+        words = THUMB_SUBJECT.strip().split()
+        out.append(THUMB_SUBJECT.strip())
+        if len(words) > 1 and words[-1].lower() not in out:
+            out.append(words[-1])
+    q_clean = str(query or "").strip()
+    if q_clean and q_clean not in out:
+        out.append(q_clean)
+    return out
+
+
+def _pixabay_hit_ok(h):
+    tags = {t.strip().lower() for t in str(h.get("tags", "")).split(",")}
+    return not (tags & PIXABAY_BAD_TAGS)
+
+
 def pexels_clip(query, path):
     if not PEXELS or not query:
         return False
@@ -468,14 +528,7 @@ def pexels_clip(query, path):
 def pixabay_clip(query, path):
     if not PIXABAY or not query:
         return False
-    tries = []
-    if THUMB_SUBJECT:
-        subj = THUMB_SUBJECT.lower()
-        tries.append(query if subj in query.lower() else f"{THUMB_SUBJECT} {query}")
-        if THUMB_SUBJECT not in tries:
-            tries.append(THUMB_SUBJECT)
-    else:
-        tries.append(query)
+    tries = _pixabay_queries(query)
     order = ["large", "medium"]
 
     def fits(h):
@@ -490,7 +543,8 @@ def pixabay_clip(query, path):
             r = requests.get("https://pixabay.com/api/videos/", headers=BROWSER_HEADERS,
                              params={"key": PIXABAY, "q": q, "per_page": 20, "safesearch": "true"}, timeout=30)
             r.raise_for_status()
-            hits = [h for h in r.json().get("hits", []) if h["id"] not in used_pb and h.get("duration", 0) >= 3]
+            hits = [h for h in r.json().get("hits", [])
+                    if h["id"] not in used_pb and h.get("duration", 0) >= 3 and _pixabay_hit_ok(h)]
             random.shuffle(hits)
             hits.sort(key=lambda h: not fits(h))
             for h in hits[:4]:
@@ -549,14 +603,7 @@ def pexels_photo(query, path, track_used=True):
 def pixabay_photo(query, path, track_used=True):
     if not PIXABAY or not query:
         return False
-    tries = []
-    if THUMB_SUBJECT:
-        subj = THUMB_SUBJECT.lower()
-        tries.append(query if subj in query.lower() else f"{THUMB_SUBJECT} {query}")
-        if THUMB_SUBJECT not in tries:
-            tries.append(THUMB_SUBJECT)
-    else:
-        tries.append(query)
+    tries = _pixabay_queries(query)
     for q in tries:
         for orient in (["horizontal"] if KIND == "long" else ["vertical", "all"]):
             try:
@@ -564,7 +611,8 @@ def pixabay_photo(query, path, track_used=True):
                                  params={"key": PIXABAY, "q": q, "image_type": "photo",
                                          "orientation": orient, "per_page": 15, "safesearch": "true"}, timeout=30)
                 r.raise_for_status()
-                hits = [h for h in r.json().get("hits", []) if not track_used or f"pb_{h['id']}" not in used_photos][:8]
+                hits = [h for h in r.json().get("hits", [])
+                        if (not track_used or f"pb_{h['id']}" not in used_photos) and _pixabay_hit_ok(h)][:8]
                 random.shuffle(hits)
                 for h in hits:
                     url = h.get("largeImageURL") or h.get("webformatURL")
@@ -624,7 +672,7 @@ def cf_image(prompt, path):
     for attempt in range(3):
         try:
             r = requests.post(url, headers={"Authorization": f"Bearer {CF_TOKEN}"},
-                              json={"prompt": prompt[:1900], "steps": 6}, timeout=120)
+                              json={"prompt": prompt[:1900], "steps": 4}, timeout=120)
             if r.status_code in (401, 403):
                 print(f"cloudflare refused ({r.status_code}): check CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN")
                 cf_dead = True
@@ -1043,7 +1091,7 @@ def render_clip(i, sc, dur, ass):
             print(f"{step.__name__} failed for scene {i}:", e)
     # Broad stock video/photo fallback before plain gradient
     try:
-        vids = get_stock(["nature", "earth space", "science"], dur, i)
+        vids = get_stock(["nature", "earth", "ocean"], dur, i)
         if vids:
             build_stock(vids, dur + 0.2, aud, sub, clip)
             return clip
@@ -1156,7 +1204,7 @@ def make_thumb(subject=""):
 
 def main():
     global CUR_STYLE, CUR_NAME, CHARACTER, THUMB_SUBJECT, VOICE, TTS_RATE, TTS_PITCH
-    print(f"generate.py v16 ({CHANNEL_LANG}) | visuals {VISUALS or 'stock'} | agnes {'yes' if AGNES_KEY else 'no'} | "
+    print(f"generate.py v17 ({CHANNEL_LANG}) | visuals {VISUALS or 'stock'} | agnes {'yes' if AGNES_KEY else 'no'} | "
           f"pexels {'yes' if PEXELS else 'no'} pixabay {'yes' if PIXABAY else 'no'} | trends {'yes' if read_trends() else 'no'}")
     hist = json.loads(HIST.read_text()) if HIST.exists() else []
     data = plan(hist)
