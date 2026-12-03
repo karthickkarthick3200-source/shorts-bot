@@ -364,7 +364,7 @@ def plan(hist):
 
 
 # ----------------------------------------------------------------------------------------------
-# Agnes AI Video 2.5 Flash (supports both /v1/videos and OpenAI-compatible /v1/chat/completions)
+# Agnes AI Video 2.5 Flash (/v1/videos async text-to-video)
 # ----------------------------------------------------------------------------------------------
 def agnes_wanted_for_scene(scene_no):
     if agnes_dead or not AGNES_KEY:
@@ -383,50 +383,23 @@ def _download_agnes_url(v_url, path):
     return True
 
 
-def _agnes_via_chat(full_prompt, path):
-    global agnes_dead
-    headers = {"Authorization": f"Bearer {AGNES_KEY}", "Content-Type": "application/json"}
-    aspect = "16:9" if KIND == "long" else "9:16"
-    payload = {
-        "model": AGNES_VIDEO_MODEL,
-        "messages": [{"role": "user", "content": f"Generate a {aspect} vertical video: {full_prompt[:900]}"}],
-    }
-    r = requests.post(f"{AGNES_BASE}/chat/completions", headers=headers, json=payload, timeout=180)
-    if r.status_code in (401, 402, 403, 429):
-        print(f"agnes chat refused ({r.status_code}): {r.text[:200]}")
-        agnes_dead = True
-        return False
-    if not r.ok:
-        print(f"agnes chat error ({r.status_code}): {r.text[:250]}")
-        return False
-    res = r.json()
-    choice = (res.get("choices") or [{}])[0].get("message") or {}
-    content = str(choice.get("content") or "")
-    v_url = choice.get("video_url") or choice.get("url")
-    if not v_url:
-        m = re.search(r"https?://[^\s)\"'>]+\.(?:mp4|mov|webm)(?:\?[^\s)\"'>]+)?", content, re.I)
-        if m:
-            v_url = m.group(0)
-    if v_url:
-        return _download_agnes_url(v_url, path)
-    print("agnes chat returned no video URL:", content[:220])
-    return False
-
-
 def agnes_video_clip(prompt, path):
     global agnes_dead
     if agnes_dead or not AGNES_KEY:
         return False
     headers = {"Authorization": f"Bearer {AGNES_KEY}", "Content-Type": "application/json"}
+    aspect = "16:9" if KIND == "long" else "9:16"
     full = ((CHARACTER + ", ") if CHARACTER else "") + prompt + ", " + STYLE_SUFFIX
     payload = {
         "model": AGNES_VIDEO_MODEL,
         "prompt": full[:1000],
-        "aspect_ratio": "16:9" if KIND == "long" else "9:16",
-        "duration": 5,
+        "aspect_ratio": aspect,
     }
     try:
         r = requests.post(f"{AGNES_BASE}/videos", headers=headers, json=payload, timeout=45)
+        if r.status_code == 400 and "aspect_ratio" in r.text:
+            payload.pop("aspect_ratio", None)
+            r = requests.post(f"{AGNES_BASE}/videos", headers=headers, json=payload, timeout=45)
         if r.status_code in (401, 402, 403):
             print(f"agnes refused ({r.status_code}): {r.text[:200]}; disabling for run")
             agnes_dead = True
@@ -435,10 +408,9 @@ def agnes_video_clip(prompt, path):
             print("agnes rate/quota limit (429); switching off for this run")
             agnes_dead = True
             return False
-        if r.status_code in (400, 404, 405):
-            print(f"agnes /videos returned {r.status_code} ({r.text[:160]}); trying /chat/completions")
-            return _agnes_via_chat(full, path)
-        r.raise_for_status()
+        if not r.ok:
+            print(f"agnes /videos error ({r.status_code}): {r.text[:250]}")
+            return False
         res = r.json()
         task_id = res.get("id") or res.get("task_id") or res.get("video_id") or (res.get("data") or {}).get("id")
         if not task_id:
@@ -485,7 +457,6 @@ def _pixabay_queries(query):
     """Pixabay treats spaces as OR, so keep queries tight and anchored to THUMB_SUBJECT."""
     out = []
     if THUMB_SUBJECT:
-        # Use last word of THUMB_SUBJECT if 2 words (e.g. "space plants" -> "plants") + full phrase
         words = THUMB_SUBJECT.strip().split()
         out.append(THUMB_SUBJECT.strip())
         if len(words) > 1 and words[-1].lower() not in out:
@@ -1204,7 +1175,7 @@ def make_thumb(subject=""):
 
 def main():
     global CUR_STYLE, CUR_NAME, CHARACTER, THUMB_SUBJECT, VOICE, TTS_RATE, TTS_PITCH
-    print(f"generate.py v17 ({CHANNEL_LANG}) | visuals {VISUALS or 'stock'} | agnes {'yes' if AGNES_KEY else 'no'} | "
+    print(f"generate.py v18 ({CHANNEL_LANG}) | visuals {VISUALS or 'stock'} | agnes {'yes' if AGNES_KEY else 'no'} | "
           f"pexels {'yes' if PEXELS else 'no'} pixabay {'yes' if PIXABAY else 'no'} | trends {'yes' if read_trends() else 'no'}")
     hist = json.loads(HIST.read_text()) if HIST.exists() else []
     data = plan(hist)
