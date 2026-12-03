@@ -65,12 +65,13 @@ STYLE_SUFFIX = os.environ.get("IMAGE_STYLE", "").strip() or (
     "3D Pixar-style cartoon illustration, vibrant saturated colors, expressive characters, "
     "soft cinematic lighting, highly detailed, no text, no letters, no watermark")
 CHARACTER = ""
+THUMB_SUBJECT = ""
 cf_dead = False
 cf_fail = 0
 used_videos = set()
 used_pb = set()
 used_photos = set()
-pollinations_dead = False
+pollinations_dead = not bool(POLL_KEY)
 
 # Smooth scene-to-scene transitions (pixelize removed).
 TRANSITIONS = ["fade", "slideleft", "slideright", "wipeleft", "circleopen", "smoothleft",
@@ -371,8 +372,9 @@ def pexels_clip(query, path):
 def pixabay_clip(query, path):
     if not PIXABAY or not query:
         return False
-    words = query.split()
-    tries = [query] + ([words[0]] if len(words) > 1 else [])
+    tries = [query]
+    if THUMB_SUBJECT and THUMB_SUBJECT.lower() != query.lower():
+        tries.append(THUMB_SUBJECT)
     order = ["large", "medium"]
 
     def fits(h):
@@ -446,33 +448,34 @@ def pexels_photo(query, path, track_used=True):
 def pixabay_photo(query, path, track_used=True):
     if not PIXABAY or not query:
         return False
-    words = query.split()
-    tries = [query] + ([words[0]] if len(words) > 1 else [])
+    tries = [query]
+    if THUMB_SUBJECT and THUMB_SUBJECT.lower() != query.lower():
+        tries.append(THUMB_SUBJECT)
     for q in tries:
-        try:
-            r = requests.get("https://pixabay.com/api/", headers=BROWSER_HEADERS,
-                             params={"key": PIXABAY, "q": q, "image_type": "photo",
-                                     "orientation": "horizontal" if KIND == "long" else "vertical",
-                                     "per_page": 15, "safesearch": "true"}, timeout=30)
-            r.raise_for_status()
-            hits = [h for h in r.json().get("hits", []) if not track_used or f"pb_{h['id']}" not in used_photos][:8]
-            random.shuffle(hits)
-            for h in hits:
-                url = h.get("largeImageURL") or h.get("webformatURL")
-                if not url:
-                    continue
-                d = requests.get(url, headers=BROWSER_HEADERS, timeout=60)
-                if d.status_code == 429:
-                    print("pixabay photo CDN rate-limited (429)")
-                    return False
-                d.raise_for_status()
-                path.write_bytes(d.content)
-                if track_used:
-                    used_photos.add(f"pb_{h['id']}")
-                time.sleep(0.5)
-                return True
-        except Exception as e:
-            print("pixabay photo failed:", e)
+        for orient in (["horizontal"] if KIND == "long" else ["vertical", "all"]):
+            try:
+                r = requests.get("https://pixabay.com/api/", headers=BROWSER_HEADERS,
+                                 params={"key": PIXABAY, "q": q, "image_type": "photo",
+                                         "orientation": orient, "per_page": 15, "safesearch": "true"}, timeout=30)
+                r.raise_for_status()
+                hits = [h for h in r.json().get("hits", []) if not track_used or f"pb_{h['id']}" not in used_photos][:8]
+                random.shuffle(hits)
+                for h in hits:
+                    url = h.get("largeImageURL") or h.get("webformatURL")
+                    if not url:
+                        continue
+                    d = requests.get(url, headers=BROWSER_HEADERS, timeout=60)
+                    if d.status_code == 429:
+                        print("pixabay photo CDN rate-limited (429)")
+                        return False
+                    d.raise_for_status()
+                    path.write_bytes(d.content)
+                    if track_used:
+                        used_photos.add(f"pb_{h['id']}")
+                    time.sleep(0.5)
+                    return True
+            except Exception as e:
+                print("pixabay photo failed:", e)
     return False
 
 
@@ -560,7 +563,7 @@ def make_image(prompt, path, fallback_query=""):
             except Exception as e:
                 print("image retry:", e); time.sleep(3 * (attempt + 1))
     # Free real photo fallback (animated with zoompan) when AI image quotas are exhausted
-    q = fallback_query.strip() or " ".join(re.findall(r"[A-Za-z]{3,}", prompt)[:2])
+    q = fallback_query.strip() or THUMB_SUBJECT or " ".join(re.findall(r"[A-Za-z]{3,}", prompt)[:2])
     if pexels_photo(q, path) or pixabay_photo(q, path):
         last_good_image = path
         return True
@@ -1037,8 +1040,8 @@ def make_thumb(subject=""):
 
 
 def main():
-    global CUR_STYLE, CUR_NAME, CHARACTER, VOICE, TTS_RATE, TTS_PITCH
-    print(f"generate.py v13 ({CHANNEL_LANG}) | visuals {VISUALS or 'stock'} | "
+    global CUR_STYLE, CUR_NAME, CHARACTER, THUMB_SUBJECT, VOICE, TTS_RATE, TTS_PITCH
+    print(f"generate.py v14 ({CHANNEL_LANG}) | visuals {VISUALS or 'stock'} | "
           f"pexels {'yes' if PEXELS else 'no'} pixabay {'yes' if PIXABAY else 'no'} | trends {'yes' if read_trends() else 'no'}")
     hist = json.loads(HIST.read_text()) if HIST.exists() else []
     data = plan(hist)
@@ -1048,8 +1051,9 @@ def main():
     CUR_NAME = forced if forced in STYLES else random.choice(pool)
     CUR_STYLE = STYLES[CUR_NAME]
     CHARACTER = str(data.get("character", "")).strip()[:300]
+    THUMB_SUBJECT = str(data.get("thumb_subject", "")).strip()[:60]
     print("auto-selected voice:", VOICE, TTS_RATE, TTS_PITCH)
-    print("caption style:", CUR_NAME, "| character:", CHARACTER, "| countdown numbers on screen:", COUNTDOWN)
+    print("caption style:", CUR_NAME, "| subject:", THUMB_SUBJECT, "| character:", CHARACTER, "| countdown numbers on screen:", COUNTDOWN)
     print("hook:", vt(data["scenes"][0]), "| hook check passed:", hook_good(vt(data["scenes"][0])))
 
     voice_texts = []
@@ -1086,7 +1090,7 @@ def main():
     run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(lst),
          "-c", "copy", str(joined)])
     add_music(joined, OUT / "final.mp4")
-    make_thumb(data.get("thumb_subject", ""))
+    make_thumb(THUMB_SUBJECT)
     tags = " ".join("#" + t.replace(" ", "") for t in data.get("hashtags", []))
     shorts_tag = " #Shorts" if KIND == "short" else ""
     meta = {"title": data["title"][:95], "description": f"{data['description']}\n\n{tags}{shorts_tag}",
