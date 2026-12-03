@@ -6,8 +6,11 @@ if not tok or not uid:
 meta = json.load(open("out/meta.json"))
 G = "https://graph.facebook.com/v21.0"
 
-r = requests.post(f"{G}/{uid}/media", data={"media_type": "REELS", "video_url": os.environ["VIDEO_URL"],
-                  "caption": meta["caption"], "share_to_feed": "true", "access_token": tok}, timeout=60)
+data = {"media_type": "REELS", "video_url": os.environ["VIDEO_URL"],
+        "caption": meta["caption"], "share_to_feed": "true", "access_token": tok}
+if os.environ.get("COVER_URL"):   # cover = the animal picture; Instagram falls back to a video frame if it is rejected
+    data["cover_url"] = os.environ["COVER_URL"]
+r = requests.post(f"{G}/{uid}/media", data=data, timeout=60)
 if not r.ok: raise SystemExit(r.text)
 cid = r.json()["id"]
 for _ in range(60):
