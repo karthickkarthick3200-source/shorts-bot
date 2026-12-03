@@ -18,3 +18,10 @@ resp = None
 while resp is None:
     status, resp = req.next_chunk()
 print("YouTube uploaded:", resp["id"])
+if os.path.exists("out/thumb.jpg"):
+    try:   # custom thumbnails need a verified channel; a failure here must not fail the upload
+        yt.thumbnails().set(videoId=resp["id"],
+                            media_body=MediaFileUpload("out/thumb.jpg", mimetype="image/jpeg")).execute()
+        print("Thumbnail set")
+    except Exception as e:
+        print("Thumbnail skipped:", e)
