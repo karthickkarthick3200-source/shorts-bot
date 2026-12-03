@@ -33,8 +33,8 @@ TTS_PITCH = os.environ.get("TTS_PITCH", "").strip() or ("+0Hz" if TA else "-2Hz"
 
 print(f"VOICE IN USE: {VOICE}  rate={TTS_RATE}  pitch={TTS_PITCH}  (VOICE variable was: {_v or 'not set'})")
 
-MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash")
-FALLBACK_MODELS = [m.strip() for m in os.environ.get("GEMINI_FALLBACKS", "gemini-3.5-flash-lite,gemini-3.6-flash,gemini-3.1-flash-lite").split(",") if m.strip()]
+MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
+FALLBACK_MODELS = [m.strip() for m in os.environ.get("GEMINI_FALLBACKS", "gemini-3.5-flash,gemini-3.6-flash,gemini-3.1-flash-lite").split(",") if m.strip()]
 PEXELS = os.environ.get("PEXELS_API_KEY", "").strip()
 PIXABAY = os.environ.get("PIXABAY_API_KEY", "").strip()
 VISUALS = os.environ.get("VISUALS", "ai").strip().lower()
@@ -80,7 +80,7 @@ TRANSITIONS = ["fade", "slideleft", "slideright", "wipeleft", "circleopen", "smo
 # Caption looks. Colours are ASS &HAABBGGRR.
 # ----------------------------------------------------------------------------------------------
 YEL, WHT, CYN, MAG, GRN, RED = "&H0000E6FF", "&H00FFFFFF", "&H00FFFF00", "&H00FF00FF", "&H0080FF80", "&H000000FF"
-BLK, BOX = "&H00000000", "&H80101010"
+BLK, BOX = "&H00000000", "&HCC080808"
 STYLES = {
     # classic six
     "impact":   {"font": "Oswald",           "scale": 1.15, "color": YEL, "upper": True,  "fx": "basic"},
@@ -98,7 +98,7 @@ STYLES = {
     "glitch-rgb":       {"font": "Oswald",     "scale": 1.15, "color": WHT, "upper": True,  "fx": "glitch"},
     "slide-wipe":       {"font": "Open Sans",  "scale": 1.00, "color": WHT, "upper": True,  "fx": "slide"},
     "blur-focus":       {"font": "Montserrat", "scale": 1.00, "color": WHT, "upper": False, "fx": "blur"},
-    "minimal-box":      {"font": "Open Sans",  "scale": 0.85, "color": WHT, "ocol": BOX, "bs": 3, "ow": 14, "sh": 0,
+    "minimal-box":      {"font": "Open Sans",  "scale": 0.85, "color": WHT, "ocol": BOX, "bs": 3, "ow": 18, "sh": 0,
                          "upper": False, "fx": "minimal"},
     "pull-back-reveal": {"font": "Oswald",     "scale": 1.15, "color": WHT, "upper": True,  "fx": "pullback"},
     "tech-widgets":     {"font": "DejaVu Sans Mono", "scale": 0.85, "color": CYN, "upper": True, "fx": "tech"},
@@ -216,7 +216,7 @@ description (2 short sentences that naturally contain the search words people wo
 hashtags (array of 5 strings, no #: 3 specific to this video's topic and 2 broad ones such as facts, amazingfacts, didyouknow),
 thumb_subject (1-2 plain English words naming the main animal or subject of the whole video, for example "jaguar" or "octopus"; it is used to find the cover photo),
 character (ONE sentence describing the main real animal or subject ONLY if the entire video is about ONE single animal/subject; if the video features multiple different animals or subjects, return an empty string ""),
-scenes (array of {n} objects with: "narration" (spoken English), "caption" (the same sentence), "search_queries" (array of exactly 2 DIFFERENT simple 1-2 word English queries for stock footage and photos, e.g. ["octopus ocean", "coral reef"]; use common everyday nouns that always return stock results, never sci-fi or rare phrases), "image_prompts" (array of exactly 2 picture descriptions in English. Each must show exactly what that scene says: a concrete subject, an action and a setting, featuring the main subject whenever it fits. The two must be DIFFERENT moments or camera angles. Never ask for text, letters, logos or screens with readable words in the pictures. In scene 1, the FIRST image_prompt must show the exact subject the hook names, close up, so the first frame matches the first spoken words (a hook about a heart stopping shows a heart or a chest, not a wide landscape). That first picture is also the video's thumbnail, so when the video is about an animal it must be a bright, sharp, eye-level close-up of that exact animal with its face clearly visible, centred, with a clean simple background))."""
+scenes (array of {n} objects with: "narration" (spoken English), "caption" (the same sentence), "search_queries" (array of exactly 2 DIFFERENT simple 1-2 word English queries for stock footage and photos that BOTH include the exact animal or subject name, e.g. ["fruit bat", "bat flying"]; use common everyday nouns that always return stock results, never sci-fi or rare phrases), "image_prompts" (array of exactly 2 picture descriptions in English. Each must show exactly what that scene says: a concrete subject, an action and a setting, featuring the main subject whenever it fits. The two must be DIFFERENT moments or camera angles. Never ask for text, letters, logos or screens with readable words in the pictures. In scene 1, the FIRST image_prompt must show the exact subject the hook names, close up, so the first frame matches the first spoken words (a hook about a heart stopping shows a heart or a chest, not a wide landscape). That first picture is also the video's thumbnail, so when the video is about an animal it must be a bright, sharp, eye-level close-up of that exact animal with its face clearly visible, centred, with a clean simple background))."""
 
 RULES_COMMON = RULES_TA if TA else RULES_EN
 JSON_KEYS = JSON_KEYS_TA if TA else JSON_KEYS_EN
@@ -521,7 +521,9 @@ def cf_image(prompt, path):
                 cf_dead = True
                 return False
             if r.status_code == 429:
-                print("cloudflare limit reached:", r.text[:160]); time.sleep(5 * (attempt + 1)); continue
+                print("cloudflare daily limit reached; switching off for this run")
+                cf_dead = True
+                return False
             r.raise_for_status()
             path.write_bytes(base64.b64decode(r.json()["result"]["image"]))
             cf_fail = 0
@@ -1024,7 +1026,7 @@ def make_thumb(subject=""):
 
 def main():
     global CUR_STYLE, CUR_NAME, CHARACTER
-    print(f"generate.py v11 ({CHANNEL_LANG}) | voice {VOICE} rate {TTS_RATE} pitch {TTS_PITCH} | visuals {VISUALS or 'stock'} | "
+    print(f"generate.py v12 ({CHANNEL_LANG}) | voice {VOICE} rate {TTS_RATE} pitch {TTS_PITCH} | visuals {VISUALS or 'stock'} | "
           f"pexels {'yes' if PEXELS else 'no'} pixabay {'yes' if PIXABAY else 'no'} | trends {'yes' if read_trends() else 'no'}")
     hist = json.loads(HIST.read_text()) if HIST.exists() else []
     data = plan(hist)
