@@ -1,7 +1,7 @@
 name: shorts
 on:
   schedule:
-    - cron: "0 7,13,16 * * *"   # 3 Shorts a day: 12:30, 18:30, 21:30 IST
+    - cron: "0 7,13 * * *"   # 2 Shorts a day: 12:30, 18:30 IST
   workflow_dispatch:
     inputs:
       kind:
@@ -51,7 +51,7 @@ jobs:
           POLLINATIONS_KEY: ${{ secrets.POLLINATIONS_KEY }}
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
           NICHE: ${{ vars.NICHE }}
-          VOICE: ${{ vars.VOICE }}
+          VOICE_EN: ${{ vars.VOICE_EN }}
           IMAGE_STYLE: ${{ vars.IMAGE_STYLE }}
           CHANNEL_LANG: en
       - name: Save test video (only when publish is unticked)
