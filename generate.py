@@ -23,13 +23,13 @@ NICHE = os.environ.get("NICHE", "").strip() or (DEFAULT_NICHE if TA else DEFAULT
 
 # ---- Voice: expressive Edge neural voices. A voice variable of the wrong language is ignored on purpose. ----
 TAMIL_VOICES = (["ta-IN-PallaviNeural", "ta-IN-ValluvarNeural"] if TA
-                else ["en-US-AvaMultilingualNeural", "en-US-AndrewMultilingualNeural", "en-US-BrianMultilingualNeural"])
+                else ["en-US-JennyNeural", "en-US-AriaNeural", "en-US-AvaMultilingualNeural"])
 _v = os.environ.get("VOICE" if TA else "VOICE_EN", "").strip()
 VOICE = _v if _v.startswith("ta-" if TA else "en-") else TAMIL_VOICES[0]
 if _v and VOICE != _v:
     print(f"VOICE variable '{_v}' does not match CHANNEL_LANG={CHANNEL_LANG}, using {VOICE} instead")
-TTS_RATE = os.environ.get("TTS_RATE", "").strip() or ("+4%" if TA else "+9%")
-TTS_PITCH = os.environ.get("TTS_PITCH", "").strip() or ("+0Hz" if TA else "-2Hz")
+TTS_RATE = os.environ.get("TTS_RATE", "").strip() or ("+4%" if TA else "+0%")
+TTS_PITCH = os.environ.get("TTS_PITCH", "").strip() or ("+0Hz" if TA else "+3Hz")
 
 print(f"VOICE IN USE: {VOICE}  rate={TTS_RATE}  pitch={TTS_PITCH}  (VOICE variable was: {_v or 'not set'})")
 
@@ -63,7 +63,13 @@ CF_ACCOUNT = clean_secret("CLOUDFLARE_ACCOUNT_ID")
 CF_TOKEN = clean_secret("CLOUDFLARE_API_TOKEN")
 AGNES_KEY = clean_secret("AGNES_API_KEY")
 AGNES_BASE = os.environ.get("AGNES_BASE_URL", "https://apihub.agnes-ai.com/v1").strip().rstrip("/")
-AGNES_VIDEO_MODEL = os.environ.get("AGNES_VIDEO_MODEL", "agnes-video-2.5-flash").strip()
+AGNES_VIDEO_MODEL = os.environ.get("AGNES_VIDEO_MODEL", "agnes-video-v2.0").strip()
+AGNES_VIDEO_MODELS = [AGNES_VIDEO_MODEL] + [m for m in ("agnes-video-v2.0", "agnes-video-2.5-flash") if m != AGNES_VIDEO_MODEL]
+AGNES_MODE = os.environ.get("AGNES_MODE", "ti2vid").strip()          # Agnes requires a mode; ti2vid = text/image to video
+AGNES_ROOT = AGNES_BASE[:-3] if AGNES_BASE.endswith("/v1") else AGNES_BASE   # video results are read from {root}/agnesapi
+AGNES_IMAGE_MODEL = os.environ.get("AGNES_IMAGE_MODEL", "agnes-image-2.1-flash").strip()
+agnes_img_dead = not bool(AGNES_KEY)
+agnes_last_submit = 0.0
 AGNES_SCENES = os.environ.get("AGNES_SCENES", "0,2").strip().lower()  # default: Scene 1 (hook) & Scene 3 to preserve free quota
 STYLE_SUFFIX = os.environ.get("IMAGE_STYLE", "").strip() or (
     "3D Pixar-style cartoon illustration, vibrant saturated colors, expressive characters, "
@@ -383,67 +389,142 @@ def _download_agnes_url(v_url, path):
     return True
 
 
+def _agnes_find_url(d):
+    """Find a video URL anywhere in a small JSON answer."""
+    if isinstance(d, dict):
+        for k in ("video_url", "url"):
+            v = d.get(k)
+            if isinstance(v, str) and v.startswith("http"):
+                return v
+        for v in d.values():
+            r = _agnes_find_url(v)
+            if r:
+                return r
+    elif isinstance(d, list):
+        for v in d:
+            r = _agnes_find_url(v)
+            if r:
+                return r
+    return None
+
+
 def agnes_video_clip(prompt, path):
-    global agnes_dead
+    """Agnes text-to-video. Docs: POST /v1/videos with model + mode + prompt, then read the result with
+    GET /agnesapi?video_id=... (the legacy /v1/videos/{id} is only a fallback). The free plan allows about
+    1 video request a minute, so requests are spaced out."""
+    global agnes_dead, agnes_last_submit
     if agnes_dead or not AGNES_KEY:
         return False
     headers = {"Authorization": f"Bearer {AGNES_KEY}", "Content-Type": "application/json"}
-    aspect = "16:9" if KIND == "long" else "9:16"
     full = ((CHARACTER + ", ") if CHARACTER else "") + prompt + ", " + STYLE_SUFFIX
-    payload = {
-        "model": AGNES_VIDEO_MODEL,
-        "prompt": full[:1000],
-        "aspect_ratio": aspect,
-    }
+    wait = 62 - (time.time() - agnes_last_submit)
+    if agnes_last_submit and wait > 0:
+        print(f"agnes: waiting {wait:.0f}s (free plan allows about 1 video request a minute)")
+        time.sleep(wait)
+    models = list(AGNES_VIDEO_MODELS)
+    modes = [AGNES_MODE] + [m for m in ("ti2vid", "text2video") if m != AGNES_MODE]
+    payload = {"model": models[0], "mode": modes[0], "prompt": full[:1000],
+               "aspect_ratio": "16:9" if KIND == "long" else "9:16"}
+    video_id = None
     try:
-        r = requests.post(f"{AGNES_BASE}/videos", headers=headers, json=payload, timeout=45)
-        if r.status_code == 400 and "aspect_ratio" in r.text:
-            payload.pop("aspect_ratio", None)
-            r = requests.post(f"{AGNES_BASE}/videos", headers=headers, json=payload, timeout=45)
-        if r.status_code in (401, 402, 403):
-            print(f"agnes refused ({r.status_code}): {r.text[:200]}; disabling for run")
-            agnes_dead = True
+        for attempt in range(6):
+            agnes_last_submit = time.time()
+            r = requests.post(f"{AGNES_BASE}/videos", headers=headers, json=payload, timeout=60)
+            if r.status_code in (401, 402, 403):
+                print(f"agnes refused ({r.status_code}): {r.text[:200]}; disabling for run")
+                agnes_dead = True
+                return False
+            if r.status_code == 429:
+                print("agnes rate/quota limit (429); switching off for this run:", r.text[:160])
+                agnes_dead = True
+                return False
+            if r.ok:
+                res = r.json()
+                data = res.get("data") if isinstance(res.get("data"), dict) else {}
+                video_id = res.get("video_id") or data.get("video_id") or res.get("id") or data.get("id") or res.get("task_id")
+                if not video_id:
+                    print("agnes unexpected create response:", str(res)[:250])
+                    return False
+                break
+            msg = r.text[:300]
+            print(f"agnes /videos error ({r.status_code}): {msg}")
+            low = msg.lower()
+            m = re.search(r"([a-z_]+) is not an allowed", low)
+            if m and m.group(1) in payload and m.group(1) not in ("model", "prompt", "mode"):
+                payload.pop(m.group(1), None); print("agnes: removed field", m.group(1)); continue
+            if "aspect_ratio" in low and "aspect_ratio" in payload:
+                payload.pop("aspect_ratio", None); continue
+            if "mode" in low and len(modes) > 1:
+                modes.pop(0); payload["mode"] = modes[0]; print("agnes: trying mode", modes[0]); continue
+            if "model" in low and len(models) > 1:
+                models.pop(0); payload["model"] = models[0]; print("agnes: trying model", models[0]); continue
             return False
-        if r.status_code == 429:
-            print("agnes rate/quota limit (429); switching off for this run")
-            agnes_dead = True
+        if not video_id:
             return False
-        if not r.ok:
-            print(f"agnes /videos error ({r.status_code}): {r.text[:250]}")
-            return False
-        res = r.json()
-        task_id = res.get("id") or res.get("task_id") or res.get("video_id") or (res.get("data") or {}).get("id")
-        if not task_id:
-            print("agnes unexpected create response:", str(res)[:200])
-            return False
-        print(f"agnes task submitted: {task_id}")
-        for _ in range(36):  # poll up to ~3 minutes (36 * 5s)
+        print(f"agnes video task submitted: {video_id} (model {payload['model']}, mode {payload.get('mode')})")
+        for _ in range(60):   # poll up to ~5 minutes
             time.sleep(5)
-            pr = requests.get(f"{AGNES_BASE}/videos/{task_id}", headers=headers, timeout=30)
-            if pr.status_code == 429:
+            pr = requests.get(f"{AGNES_ROOT}/agnesapi", headers=headers,
+                              params={"video_id": video_id, "model_name": payload["model"]}, timeout=30)
+            if pr.status_code == 404:
+                pr = requests.get(f"{AGNES_BASE}/videos/{video_id}", headers=headers, timeout=30)   # legacy fallback
+            if pr.status_code in (429, 500, 502, 503, 520):
                 time.sleep(5)
                 continue
             pr.raise_for_status()
             pdata = pr.json()
             inner = pdata.get("data") if isinstance(pdata.get("data"), dict) else pdata
             status = str(inner.get("status") or pdata.get("status") or "").lower()
-            if status in ("succeeded", "completed", "success", "done"):
-                v_url = (inner.get("video_url") or inner.get("url")
-                         or (inner.get("output") or {}).get("video_url")
-                         or (inner.get("output") or {}).get("url")
-                         or pdata.get("video_url") or pdata.get("url"))
-                if not v_url and isinstance(inner.get("videos"), list) and inner["videos"]:
-                    v_url = inner["videos"][0].get("url")
+            if status in ("completed", "succeeded", "success", "done"):
+                v_url = _agnes_find_url(pdata)
                 if not v_url:
-                    print("agnes succeeded but no video url found:", str(pdata)[:200])
+                    print("agnes finished but no video url found:", str(pdata)[:250])
                     return False
                 return _download_agnes_url(v_url, path)
             if status in ("failed", "error", "canceled", "cancelled"):
-                print("agnes task failed:", inner.get("error") or inner.get("message") or status)
+                print("agnes task failed:", str(inner.get("error") or inner.get("message") or status)[:250])
                 return False
-        print("agnes task timed out after 180s")
+        print("agnes task timed out after 300s")
     except Exception as e:
         print("agnes video failed:", e)
+    return False
+
+
+def agnes_image(prompt, path):
+    """Agnes image model: a second free picture source for when Cloudflare's daily limit is used up."""
+    global agnes_img_dead
+    if agnes_img_dead or not AGNES_KEY:
+        return False
+    headers = {"Authorization": f"Bearer {AGNES_KEY}", "Content-Type": "application/json"}
+    sizes = (["1024x768"] if KIND == "long" else ["768x1024", None])
+    for size in sizes:
+        body = {"model": AGNES_IMAGE_MODEL, "prompt": prompt[:1800]}
+        if size:
+            body["size"] = size
+        try:
+            r = requests.post(f"{AGNES_BASE}/images/generations", headers=headers, json=body, timeout=120)
+            if r.status_code in (401, 402, 403):
+                print(f"agnes image refused ({r.status_code}): {r.text[:160]}")
+                agnes_img_dead = True
+                return False
+            if r.status_code == 429:
+                time.sleep(6)
+                continue
+            if not r.ok:
+                print(f"agnes image error ({r.status_code}): {r.text[:200]}")
+                continue
+            item = ((r.json().get("data") or [{}])[0]) or {}
+            if item.get("b64_json"):
+                path.write_bytes(base64.b64decode(item["b64_json"]))
+                return True
+            if item.get("url"):
+                d = requests.get(item["url"], timeout=90)
+                d.raise_for_status()
+                path.write_bytes(d.content)
+                return True
+            print("agnes image: no picture in answer:", str(r.json())[:200])
+        except Exception as e:
+            print("agnes image failed:", e)
     return False
 
 
@@ -454,17 +535,30 @@ PIXABAY_BAD_TAGS = {"sofa", "couch", "living room", "bedroom", "furniture", "int
 
 
 def _pixabay_queries(query):
-    """Pixabay treats spaces as OR, so keep queries tight and anchored to THUMB_SUBJECT."""
+    """Pixabay treats spaces as OR, so keep queries tight. One-animal videos anchor on the main subject;
+    videos about several animals use each scene's own query first, so the picture matches what is said."""
     out = []
-    if THUMB_SUBJECT:
-        words = THUMB_SUBJECT.strip().split()
-        out.append(THUMB_SUBJECT.strip())
-        if len(words) > 1 and words[-1].lower() not in out:
-            out.append(words[-1])
     q_clean = str(query or "").strip()
-    if q_clean and q_clean not in out:
-        out.append(q_clean)
-    return out
+    subj = THUMB_SUBJECT.strip()
+    if subj and CHARACTER:
+        out.append(subj)
+        words = subj.split()
+        if len(words) > 1:
+            out.append(words[-1])
+        if q_clean:
+            out.append(q_clean)
+    else:
+        if q_clean:
+            out.append(q_clean)
+            if len(q_clean.split()) > 1:
+                out.append(q_clean.split()[-1])
+        if subj:
+            out.append(subj)
+    seen, res = set(), []
+    for q in out:
+        if q and q.lower() not in seen:
+            seen.add(q.lower()); res.append(q)
+    return res
 
 
 def _pixabay_hit_ok(h):
@@ -671,6 +765,9 @@ def make_image(prompt, path, fallback_query=""):
     if cf_image(full, path):
         last_good_image = path
         return True
+    if agnes_image(full, path):
+        last_good_image = path
+        return True
     if not pollinations_dead:
         headers = {"Authorization": f"Bearer {POLL_KEY}"} if POLL_KEY else {}
         for attempt in range(2):
@@ -697,7 +794,7 @@ def make_image(prompt, path, fallback_query=""):
 
 def ai_images_available():
     cf_ok = bool(CF_ACCOUNT and CF_TOKEN) and not cf_dead
-    return cf_ok or not pollinations_dead or bool(PEXELS) or bool(PIXABAY)
+    return cf_ok or (bool(AGNES_KEY) and not agnes_img_dead) or not pollinations_dead or bool(PEXELS) or bool(PIXABAY)
 
 
 def duration(path):
@@ -710,15 +807,8 @@ def duration(path):
 # Voice (Edge TTS — auto mood selection per video + single-pass continuous storyteller flow)
 # ----------------------------------------------------------------------------------------------
 def pick_voice_for_script(data):
-    """Selects one consistent Edge-TTS voice per video based on script mood unless overridden by VOICE_EN."""
-    if TA or os.environ.get("VOICE_EN", "").strip():
-        return VOICE, TTS_RATE, TTS_PITCH
-    blob = (data.get("title", "") + " " + " ".join(vt(s) for s in data.get("scenes", []))).lower()
-    if any(w in blob for w in ("ocean", "deep", "space", "black hole", "planet", "mars", "moon", "dark", "die", "mystery", "shark")):
-        return "en-US-AndrewMultilingualNeural", "+6%", "-3Hz"
-    if any(w in blob for w in ("speed", "fastest", "tallest", "scale", "brain", "heart", "bones", "lightning", "volcano")):
-        return "en-US-BrianMultilingualNeural", "+8%", "-2Hz"
-    return "en-US-AvaMultilingualNeural", "+9%", "-2Hz"
+    """One soft female voice for every video (Jenny by default). Set VOICE_EN / TTS_RATE / TTS_PITCH to change it."""
+    return VOICE, TTS_RATE, TTS_PITCH
 
 
 def clean_text(text):
@@ -1175,7 +1265,7 @@ def make_thumb(subject=""):
 
 def main():
     global CUR_STYLE, CUR_NAME, CHARACTER, THUMB_SUBJECT, VOICE, TTS_RATE, TTS_PITCH
-    print(f"generate.py v18 ({CHANNEL_LANG}) | visuals {VISUALS or 'stock'} | agnes {'yes' if AGNES_KEY else 'no'} | "
+    print(f"generate.py v19 ({CHANNEL_LANG}) | visuals {VISUALS or 'stock'} | agnes {'yes' if AGNES_KEY else 'no'} | "
           f"pexels {'yes' if PEXELS else 'no'} pixabay {'yes' if PIXABAY else 'no'} | trends {'yes' if read_trends() else 'no'}")
     hist = json.loads(HIST.read_text()) if HIST.exists() else []
     data = plan(hist)
