@@ -269,7 +269,7 @@ def build_prompt(hist):
     if KIND == "long":
         return f"""You write fun, useful YouTube videos of about 4 minutes for viewers of all ages around the world, {SPOKEN}. Channel: {NICHE}.
 {topic_rule}
-Do NOT reuse any of these earlier titles: {recent}.
+Do NOT reuse any of these earlier titles, and do NOT cover the same main subject (the same animal, tree, planet or body part) as any of them: {recent}.
 Format for this video: {fmt}.
 HOOK STYLE FOR SCENE 1: {CUR_HOOK_STYLE}.
 Structure (22 scenes):
@@ -284,7 +284,7 @@ Rules:
 {JSON_KEYS.format(n=22)}"""
     return f"""You write fascinating, true YouTube Shorts for viewers of all ages around the world, {SPOKEN}. Channel: {NICHE}.
 {topic_rule}
-Do NOT reuse any of these earlier titles: {recent}.
+Do NOT reuse any of these earlier titles, and do NOT cover the same main subject (the same animal, tree, planet or body part) as any of them: {recent}.
 Format for this video: {fmt}.
 HOOK STYLE FOR SCENE 1: {CUR_HOOK_STYLE}.
 Rules:
