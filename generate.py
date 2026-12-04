@@ -64,7 +64,7 @@ CF_TOKEN = clean_secret("CLOUDFLARE_API_TOKEN")
 AGNES_KEY = clean_secret("AGNES_API_KEY")
 AGNES_BASE = os.environ.get("AGNES_BASE_URL", "https://apihub.agnes-ai.com/v1").strip().rstrip("/")
 AGNES_VIDEO_MODEL = os.environ.get("AGNES_VIDEO_MODEL", "agnes-video-v2.0").strip()
-AGNES_VIDEO_MODELS = [AGNES_VIDEO_MODEL] + [m for m in ("agnes-video-v2.0", "agnes-video-2.5-flash") if m != AGNES_VIDEO_MODEL]
+AGNES_VIDEO_MODELS = [AGNES_VIDEO_MODEL]
 AGNES_MODE = os.environ.get("AGNES_MODE", "ti2vid").strip()          # Agnes requires a mode; ti2vid = text/image to video
 AGNES_ROOT = AGNES_BASE[:-3] if AGNES_BASE.endswith("/v1") else AGNES_BASE   # video results are read from {root}/agnesapi
 AGNES_IMAGE_MODEL = os.environ.get("AGNES_IMAGE_MODEL", "agnes-image-2.1-flash").strip()
@@ -426,9 +426,9 @@ def agnes_video_clip(prompt, path):
     payload = {"model": models[0], "mode": modes[0], "prompt": full[:1000],
                "aspect_ratio": "16:9" if KIND == "long" else "9:16"}
     video_id = None
+    busy = 0
     try:
-        for attempt in range(6):
-            agnes_last_submit = time.time()
+        for attempt in range(7):
             r = requests.post(f"{AGNES_BASE}/videos", headers=headers, json=payload, timeout=60)
             if r.status_code in (401, 402, 403):
                 print(f"agnes refused ({r.status_code}): {r.text[:200]}; disabling for run")
@@ -445,19 +445,30 @@ def agnes_video_clip(prompt, path):
                 if not video_id:
                     print("agnes unexpected create response:", str(res)[:250])
                     return False
+                agnes_last_submit = time.time()
                 break
             msg = r.text[:300]
             print(f"agnes /videos error ({r.status_code}): {msg}")
-            low = msg.lower()
-            m = re.search(r"([a-z_]+) is not an allowed", low)
+            if r.status_code >= 500:
+                # Server side problem (for example 'model temporarily unavailable'): not our request. Retry once, then give up for this run.
+                busy += 1
+                if busy >= 2:
+                    print("agnes video model is unavailable right now; skipping Agnes video for the rest of this run")
+                    agnes_dead = True
+                    return False
+                time.sleep(20)
+                continue
+            try:
+                param = str(((r.json().get("error") or r.json()).get("data") or {}).get("param") or "")
+            except Exception:
+                param = ""
+            m = re.search(r"([a-z_]+) is not an allowed", msg.lower())
             if m and m.group(1) in payload and m.group(1) not in ("model", "prompt", "mode"):
                 payload.pop(m.group(1), None); print("agnes: removed field", m.group(1)); continue
-            if "aspect_ratio" in low and "aspect_ratio" in payload:
+            if (param == "aspect_ratio" or "aspect_ratio" in msg.lower()) and "aspect_ratio" in payload:
                 payload.pop("aspect_ratio", None); continue
-            if "mode" in low and len(modes) > 1:
+            if param == "mode" and len(modes) > 1:
                 modes.pop(0); payload["mode"] = modes[0]; print("agnes: trying mode", modes[0]); continue
-            if "model" in low and len(models) > 1:
-                models.pop(0); payload["model"] = models[0]; print("agnes: trying model", models[0]); continue
             return False
         if not video_id:
             return False
