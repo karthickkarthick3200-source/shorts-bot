@@ -20,7 +20,9 @@ def wait_ready(cid, what):
 
 # ---- 1. The Reel (also shown in the feed grid) ----
 data = {"media_type": "REELS", "video_url": os.environ["VIDEO_URL"],
-        "caption": meta["caption"], "share_to_feed": "true", "access_token": tok}
+        "caption": meta["caption"], "share_to_feed": "true",
+        "is_ai_generated": "true",   # AI info label
+        "access_token": tok}
 if os.environ.get("COVER_URL"):   # cover = the animal picture (JPEG)
     data["cover_url"] = os.environ["COVER_URL"]
 r = requests.post(f"{G}/{uid}/media", data=data, timeout=60)
@@ -37,6 +39,7 @@ print("Instagram Reel published:", p.json())
 # ---- 2. The same video as a Story. A failure here never fails the run: the Reel is already live. ----
 try:
     sr = requests.post(f"{G}/{uid}/media", data={"media_type": "STORIES", "video_url": os.environ["VIDEO_URL"],
+                                                 "is_ai_generated": "true",   # AI info label
                                                  "access_token": tok}, timeout=60)
     if not sr.ok:
         raise RuntimeError(sr.text)
