@@ -11,7 +11,8 @@ creds = Credentials(None, refresh_token=os.environ["YT_REFRESH_TOKEN"],
 yt = build("youtube", "v3", credentials=creds)
 body = {"snippet": {"title": meta["title"], "description": meta["description"],
                     "tags": meta["tags"], "categoryId": "27"},
-        "status": {"privacyStatus": "public", "selfDeclaredMadeForKids": False}}
+        "status": {"privacyStatus": "public", "selfDeclaredMadeForKids": False,
+                   "containsSyntheticMedia": True}}   # "Altered content" AI label
 req = yt.videos().insert(part="snippet,status", body=body,
                          media_body=MediaFileUpload("out/final.mp4", mimetype="video/mp4", resumable=True))
 resp = None
