@@ -6,13 +6,22 @@ import requests
 
 OUT = pathlib.Path("trends_auto.txt")
 QUERIES = [
-    "animal discovery", "wildlife new species", "space discovery", "NASA mission",
-    "ocean deep sea discovery", "science breakthrough", "human body research",
-    "dinosaur fossil discovery", "nature phenomenon", "archaeology discovery",
+    "new species discovered", "animal behaviour discovery", "wildlife rare animal", "space discovery planet",
+    "NASA telescope discovery", "deep sea creature discovery", "human body science discovery",
+    "dinosaur fossil discovery", "natural phenomenon explained", "ancient discovery archaeology",
 ]
 # keep it suitable for all ages
 BLOCK = re.compile(r"\b(kill|killed|dead|death|dies|die|attack|murder|war|shoot|shot|bomb|rape|abuse|"
-                   r"suicide|crash|terror|sex|porn|drug|trump|modi|election|vote|politic|army|military)\b", re.I)
+                   r"suicide|crash|terror|sex|porn|drug|trump|modi|election|vote|politic|army|military|"
+                   r"smuggl\w*|arrest\w*|police|crime|jail|seiz\w*|illegal|caught|lawsuit|"
+                   r"earthquake\w*|wildfire\w*|storm\w*|flood\w*|"
+                   r"AI|OpenAI|DeepMind|chip|chips|semiconductor|lithography|startup|stock|"
+                   r"festival|celebrat\w*|webinar|podcast|exclusive|integrity|policy|funding|"
+                   r"expedition \d+|crew|participate)\b", re.I)
+# old years such as "Top 10 Discoveries of 2006" make poor topics
+OLD_YEAR = re.compile(r"\b20(0\d|1\d|2[0-4])\b")
+# category pages such as "Atlantic Ocean - Fisheries, Marine Life, Conservation" are not stories
+CATEGORY = re.compile(r"^[^:]{3,40} - [^,]+,[^,]+")
 
 def fetch(q):
     url = "https://news.google.com/rss/search?q=" + urllib.parse.quote(q + " when:7d") + "&hl=en-IN&gl=IN&ceid=IN:en"
@@ -32,7 +41,7 @@ def main():
             for t in fetch(q)[:6]:
                 t = clean(t)
                 key = t.lower()
-                if 25 <= len(t) <= 110 and key not in seen and not BLOCK.search(t):
+                if 25 <= len(t) <= 110 and key not in seen and not BLOCK.search(t) and not OLD_YEAR.search(t) and not CATEGORY.search(t):
                     seen.add(key); lines.append(t)
         except Exception as e:
             print(f"query '{q}' failed: {e}")
