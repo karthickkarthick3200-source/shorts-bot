@@ -85,8 +85,8 @@ used_photos = set()
 pollinations_dead = not bool(POLL_KEY)
 
 # Smooth scene-to-scene transitions (pixelize removed).
-TRANSITIONS = ["fade", "slideleft", "slideright", "wipeleft", "circleopen", "smoothleft",
-               "radial", "dissolve", "zoomin"]
+# Only blends: slide/wipe/circle transitions show a hard seam that looks like a split-screen glitch.
+TRANSITIONS = ["fade", "dissolve", "zoomin"]
 
 # ----------------------------------------------------------------------------------------------
 # Caption looks. Colours are ASS &HAABBGGRR.
@@ -363,9 +363,10 @@ def plan(hist):
                 wait = 5 * (2 ** attempt) + random.uniform(0, 3)
                 print(f"LLM retry ({model}, attempt {attempt + 1}): {e}; waiting {wait:.0f}s")
                 time.sleep(wait)
-        if best:
-            return best
-        print(f"{model} gave no usable script, trying next model")
+        print(f"{model} gave no script that passes the checks, trying next model")
+    if best:   # every model tried: use the closest script rather than fail the run
+        print("No model passed the hook/length checks, using the best attempt")
+        return best
     raise SystemExit("LLM failed on all models")
 
 
@@ -1036,6 +1037,27 @@ def badge_line(text, dur):
     return D(5, 0, dur + 0.2, t + text)
 
 
+_WEAK_END = {"a", "an", "the", "of", "to", "in", "on", "at", "for", "from", "with", "through", "by", "and", "or",
+             "but", "that", "its", "their", "your", "our", "his", "her", "is", "are", "can", "could", "you", "it",
+             "this", "these", "those", "special", "if", "as", "than", "into", "over", "up"}
+
+
+def phrase_chunks(toks, n):
+    """Group caption words into chunks of up to n+1 words that end at a natural break:
+    after punctuation, or on a word that can stand at the end of a phrase (never 'the', 'through', 'your'...)."""
+    chunks, cur = [], []
+    for i, tk in enumerate(toks):
+        cur.append(tk)
+        w = tk[2].strip().lower().strip(".,!?;:\"'-—")
+        punct = tk[2].strip()[-1:] in ".,!?;:—"
+        last = i == len(toks) - 1
+        if last or punct or (len(cur) >= n and w not in _WEAK_END) or len(cur) >= n + 2:
+            chunks.append(cur); cur = []
+    if cur:
+        chunks.append(cur)
+    return chunks
+
+
 def write_ass(words, caption, dur, path, badge=""):
     toks = caption_timings(words, clean_caption(caption), dur)
     if not toks:
@@ -1043,7 +1065,7 @@ def write_ass(words, caption, dur, path, badge=""):
     if CUR_STYLE["upper"]:
         toks = [(a, b, t.upper()) for a, b, t in toks]
     n = CUR_STYLE.get("chunk", 3 if KIND == "long" else 2)
-    chunks = [toks[i:i + n] for i in range(0, len(toks), n)]
+    chunks = phrase_chunks(toks, n)
     fx = FX[CUR_STYLE["fx"]]
     lines = []
     for k, ch in enumerate(chunks):
