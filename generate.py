@@ -833,7 +833,7 @@ async def tts(text, path):
     text = clean_text(text)
     if not text:
         raise SystemExit("TTS failed: empty narration")
-    other = next((v for v in TAMIL_VOICES if v != VOICE), TAMIL_VOICES[0])
+    other = next((v for v in TAMIL_VOICES if v != VOICE), TAMIL_VOICES[0]) if TA else "en-US-JennyNeural"
     configs = [(VOICE, "WordBoundary"), (VOICE, "SentenceBoundary"), (other, "WordBoundary"), (other, "SentenceBoundary")]
     for attempt in range(6):
         voice, boundary = configs[min(attempt, len(configs) - 1)]
@@ -1253,12 +1253,12 @@ def make_thumb(subject=""):
         im = None
         ph = OUT / "thumb_photo.jpg"
         q = str(subject).strip()
-        if pexels_photo(q, ph, track_used=False) or pixabay_photo(q, ph, track_used=False):
+        if (OUT / "0_0.jpg").exists():
+            im = Image.open(OUT / "0_0.jpg").convert("RGB")
+            print("cover: first scene picture (clean, no captions)")
+        elif q and (pexels_photo(q, ph, track_used=False) or pixabay_photo(q, ph, track_used=False)):
             im = Image.open(ph).convert("RGB")
             print("cover: stock photo of", q)
-        elif (OUT / "0_0.jpg").exists():
-            im = Image.open(OUT / "0_0.jpg").convert("RGB")
-            print("cover: first scene picture")
         else:
             fr = OUT / "thumb_frame.jpg"
             run(["ffmpeg", "-y", "-loglevel", "error", "-ss", "0.5", "-i", str(OUT / "final.mp4"),
