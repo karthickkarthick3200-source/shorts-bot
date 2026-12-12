@@ -34,7 +34,7 @@ TTS_PITCH = os.environ.get("TTS_PITCH", "").strip() or ("+0Hz" if TA else "+3Hz"
 print(f"VOICE IN USE: {VOICE}  rate={TTS_RATE}  pitch={TTS_PITCH}  (VOICE variable was: {_v or 'not set'})")
 
 MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
-FALLBACK_MODELS = [m.strip() for m in os.environ.get("GEMINI_FALLBACKS", "gemini-3.5-flash,gemini-3.6-flash,gemini-3.1-flash-lite").split(",") if m.strip()]
+FALLBACK_MODELS = [m.strip() for m in os.environ.get("GEMINI_FALLBACKS", "gemini-3.5-flash,gemini-3.6-flash,gemini-3.8-flash,gemini-3.1-flash-lite").split(",") if m.strip()]
 PEXELS = os.environ.get("PEXELS_API_KEY", "").strip()
 PIXABAY = os.environ.get("PIXABAY_API_KEY", "").strip()
 VISUALS = os.environ.get("VISUALS", "ai").strip().lower()
@@ -229,7 +229,7 @@ RULES_EN = """- Only state facts that are well established and widely documented
 - No filler phrases anywhere: never 'fact number', 'let me show you', 'here's how', 'now here's the crazy part'. Every line carries a fact.
 - When an animal appears in an image_prompt, describe it as a wild animal in its natural habitat with a natural pose and a correct, complete body. Never put collars, straps, harnesses, leashes, tags or any human gear on animals, and never mention such things in a prompt.
 - Scene 1 is a punchy spoken hook of AT MOST 15 words (about 5 seconds) following the exact HOOK STYLE specified above. Do NOT start with 'Why' or 'How' unless the chosen HOOK STYLE asks for a question. No greeting, no 'welcome', no channel name, and never give away the main twist in Scene 1.
-- Scenes 2-5 must directly expand on and explain the exact claim or question in Scene 1 with concrete facts about that specific behavior or trait—never drift into unrelated conservation or habitat-loss filler before Scene 6.
+- Every scene after Scene 1 must directly expand on and explain the exact claim or question in Scene 1 with concrete facts about that specific behavior or trait—never drift into unrelated conservation or habitat-loss filler before the final scene.
 - The last scene ends with a short line that loops back to Scene 1, so the video feels like it starts again."""
 
 JSON_KEYS_EN = """Return ONLY JSON with keys:
@@ -258,14 +258,15 @@ CHOSEN = None   # set in main() by hook_gate: {"title","hook","score"}
 
 
 def build_prompt(hist):
+    n_short = (len(CHOSEN["pack"]) + 2) if (CHOSEN and CHOSEN.get("pack")) else 6
     FIXED_HOOK_RULE = (f'- Scene 1 {VK} MUST be exactly this sentence, word for word: "{CHOSEN["hook"]}". '
                        + (f'It rests on this verified fact: "{CHOSEN["fact"]}". ' if CHOSEN.get("fact") else "")
                        + (('Use ONLY these verified facts, one per scene, in this order: ' + " | ".join(f'scene {i + 2} = {f}' for i, f in enumerate(CHOSEN["pack"]))
-                           + '. Reword each into one sentence of 8 to 11 words. Scene 6 is a short twist or answer built from these same facts, optionally ending with a short question about the same subject. '
+                           + f'. Reword each into one sentence of 8 to 11 words. Scene {n_short} is a short twist or answer built from these same facts, optionally ending with a short question about the same subject. '
                            + 'Do not add any other fact, number or comparison. ') if CHOSEN.get("pack") else "")
                        + 'Build the whole video on it and keep every fact true.'
                        + (f' The last draft was rejected by the fact-checker. Fix these problems: {CHOSEN["script_feedback"]}' if CHOSEN.get("script_feedback") else "")) if CHOSEN else ""
-    recent = json.dumps(hist[-40:], ensure_ascii=False)
+    recent = json.dumps(hist[-60:], ensure_ascii=False)
     trends = read_trends()
     use_evergreen = (not trends) or random.random() < 0.7
     topic_rule = (EVERGREEN.format(idea=random.choice(EVERGREEN_IDEAS)) if use_evergreen else
@@ -300,13 +301,13 @@ Do NOT reuse any of these earlier titles, and do NOT cover the same main subject
 Format for this video: {fmt}.
 HOOK STYLE FOR SCENE 1: {CUR_HOOK_STYLE}.
 Rules:
-- Exactly 6 scenes. Each {VK} is {WS} words, short sentences, ONE idea per scene. Scene 1 is at most {HOOK_MAX} words (the hook rule below). The whole video is about 20 to 28 seconds spoken.
-- Scene 2 gives the REASON or a NEW detail. It must NOT repeat any number or fact already stated in the hook. Scenes 2-5 each give ONE true, surprising fact that builds on the hook, in a fast, curious tone, and every scene stays on the hook's one question (no drifting to a new topic). Put the single most surprising fact in scene 3 or 4.
+- Exactly {n_short} scenes. Each {VK} is {WS} words, short sentences, ONE idea per scene. Scene 1 is at most {HOOK_MAX} words (the hook rule below). The whole video is about 20 to 28 seconds spoken.
+- Scene 2 gives the REASON or a NEW detail. It must NOT repeat any number or fact already stated in the hook. Scenes 2-{n_short - 1} each give ONE true, surprising fact that builds on the hook, in a fast, curious tone, and every scene stays on the hook's one question (no drifting to a new topic). Put the single most surprising fact in scene 3 or 4.
 - At least 2 scenes must have image_prompts that SHOW what the words say: a side-by-side comparison, a close-up of the named body part, or the action itself (for example a calf standing up), not the same pose again.
-- Scene 6 delivers the payoff the hook promised in one vivid line about the SAME subject, then may end with one short easy question about that same subject. Never drift to a new topic, never add a new fact, never a question the viewer cannot answer. Never just repeat the hook.
+- Scene {n_short} delivers the payoff the hook promised in one vivid line about the SAME subject, then may end with one short easy question about that same subject. Never drift to a new topic, never add a new fact, never a question the viewer cannot answer. Never just repeat the hook.
 {FIXED_HOOK_RULE}
 {RULES_COMMON}
-{JSON_KEYS.format(n=6)}"""
+{JSON_KEYS.format(n=n_short)}"""
 
 
 def nwords(s):
@@ -316,10 +317,10 @@ def nwords(s):
 def length_ok(data):
     scenes = data["scenes"]
     words = sum(nwords(vt(sc)) for sc in scenes)
-    hook_ok = nwords(vt(scenes[0])) <= HOOK_MAX and hook_good(vt(scenes[0]))
+    hook_ok = True if CHOSEN else (nwords(vt(scenes[0])) <= HOOK_MAX and hook_good(vt(scenes[0])))   # the gate's hook replaces scene 1 anyway
     if KIND == "long":
         return 18 <= len(scenes) <= 26 and (380 if TA else 540) <= words <= (700 if TA else 780) and hook_ok
-    return 5 <= len(scenes) <= 7 and (45 if TA else 50) <= words <= (85 if TA else 72) and hook_ok
+    return 5 <= len(scenes) <= 7 and (45 if TA else 40) <= words <= (85 if TA else 78) and hook_ok
 
 
 BAD_OPENERS = ("did you know", "ever wonder", "have you ever wondered", "hi ", "hello", "hey ", "welcome", "today we")
@@ -352,29 +353,42 @@ def sane(data):
 
 
 def plan(hist):
+    import hook_gate as _hg
     prompt = build_prompt(hist)
-    key = os.environ["GEMINI_API_KEY"]
     body = {"contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"responseMimeType": "application/json"}}
+            "generationConfig": {"responseMimeType": "application/json", "temperature": 0.4}}
     best = None
-    first = os.environ.get("SCRIPT_MODEL", "").strip() or (FALLBACK_MODELS[0] if FALLBACK_MODELS else MODEL)
-    for model in [first] + [m for m in [MODEL] + FALLBACK_MODELS if m != first]:   # the stronger model writes the script first
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
+    first = os.environ.get("SCRIPT_MODEL", "").strip() or MODEL     # lite first: the full Flash models only have ~20 free requests a day
+    last_err = "no model"
+    for model in _hg.lite_first([first] + [m for m in [MODEL] + FALLBACK_MODELS if m != first]):   # every lite model before any full Flash model
+        quota_hits = 0
         for attempt in range(4):
             try:
-                r = requests.post(url, json=body, timeout=60)
-                if r.status_code in (429, 500, 502, 503, 504):
-                    raise RuntimeError(f"HTTP {r.status_code} from {model}")
-                r.raise_for_status()
-                data = json.loads(r.json()["candidates"][0]["content"]["parts"][0]["text"])
+                data = json.loads(_hg.gemini_raw(model, body))
                 assert sane(data), "scenes missing narration_ta or caption"
                 if length_ok(data):
                     print(f"Script written by {model}")
                     return data
                 best = data
                 print("Script length or hook off, retrying", attempt + 1)
-                time.sleep(3)
+                time.sleep(2)
+            except _hg.ModelError as e:
+                last_err = str(e)
+                print(f"plan: {model} skipped ({e})")
+                break
+            except _hg.QuotaError as e:
+                last_err = str(e)
+                quota_hits += 1
+                if e.dead or quota_hits >= 2:
+                    if not e.dead:
+                        _hg.mark_dead(model, 90)
+                    print(f"plan: {model} quota used up ({e}); trying next model")
+                    break
+                wait = min((e.delay if e.delay is not None else 20) + 1, 60)
+                print(f"plan: {model} rate-limited ({e}); waiting {wait:.0f}s once")
+                time.sleep(wait)
             except Exception as e:
+                last_err = str(e)
                 wait = 5 * (2 ** attempt) + random.uniform(0, 3)
                 print(f"LLM retry ({model}, attempt {attempt + 1}): {e}; waiting {wait:.0f}s")
                 time.sleep(wait)
@@ -382,7 +396,7 @@ def plan(hist):
     if best:   # every model tried: use the closest script rather than fail the run
         print("No model passed the hook/length checks, using the best attempt")
         return best
-    raise SystemExit("LLM failed on all models")
+    raise _hg.GeminiUnavailable(f"plan() failed on all models ({last_err})")
 
 
 # ----------------------------------------------------------------------------------------------
@@ -1317,68 +1331,79 @@ def main():
           f"pexels {'yes' if PEXELS else 'no'} pixabay {'yes' if PIXABAY else 'no'} | trends {'yes' if read_trends() else 'no'}")
     hist = json.loads(HIST.read_text()) if HIST.exists() else []
     global CHOSEN
-    if KIND == "short" and not TA and os.environ.get("HOOK_GATE", "1") != "0":
-        import hook_gate
-        _models = [MODEL] + [m for m in FALLBACK_MODELS if m != MODEL]
-        good = hook_gate.pick_hook(
-            hist, EVERGREEN_IDEAS, read_trends(), _models, NICHE,
-            min_score=int(os.environ.get("HOOK_MIN", "0")),
-            judge_min=float(os.environ.get("HOOK_JUDGE_MIN", "7")),
-            rounds=int(os.environ.get("HOOK_ROUNDS", "3")),
-            per_round=int(os.environ.get("HOOK_PER_ROUND", "10")), all_good=True) or []
-        CHOSEN = None
-        for cand in good[:3]:        # best hook first; it must also have 3+ verified supporting facts
-            pack = hook_gate.fact_pack(cand["hook"], cand.get("fact", ""), _models)
-            if pack:
-                cand["pack"] = pack
-                CHOSEN = cand
-                break
-            print(f"no verified fact pack for: {cand['hook']}")
-        if not CHOSEN:   # nothing good enough: do NOT post a weak video; the workflow skips upload when out/skip.txt exists
-            pathlib.Path("out").mkdir(exist_ok=True)
-            pathlib.Path("out/skip.txt").write_text("no hook with a verified fact pack\n")
-            print("No hook passed the gate, skipping this run (nothing will be posted).")
-            return
-        print(f"chosen hook ({CHOSEN['score']}): {CHOSEN['hook']}")
-    def _fix_scene1(d):
-        d["scenes"][0][VK] = CHOSEN["hook"]
-        d["scenes"][0]["caption"] = CHOSEN["hook"]
-        d["title"] = CHOSEN["hook"][:95]      # the hook is the title: a curiosity title, not a keyword label
-        return d
+    import hook_gate as _hg
+    try:
+        if KIND == "short" and not TA and os.environ.get("HOOK_GATE", "1") != "0":
+            import hook_gate
+            _models = hook_gate.lite_first([MODEL] + [m for m in FALLBACK_MODELS if m != MODEL])
+            good = hook_gate.pick_hook(
+                hist, EVERGREEN_IDEAS, read_trends(), _models, NICHE,
+                min_score=int(os.environ.get("HOOK_MIN", "0")),
+                judge_min=float(os.environ.get("HOOK_JUDGE_MIN", "7")),
+                rounds=int(os.environ.get("HOOK_ROUNDS", "3")),
+                per_round=int(os.environ.get("HOOK_PER_ROUND", "10")), all_good=True) or []
+            CHOSEN = None
+            for cand in good[:3]:        # best hook first; it must also have 3+ verified supporting facts
+                pack = hook_gate.fact_pack(cand["hook"], cand.get("fact", ""), _models)
+                if pack:
+                    cand["pack"] = pack
+                    CHOSEN = cand
+                    break
+                print(f"no verified fact pack for: {cand['hook']}")
+            if not CHOSEN:   # nothing good enough: do NOT post a weak video; the workflow skips upload when out/skip.txt exists
+                pathlib.Path("out").mkdir(exist_ok=True)
+                pathlib.Path("out/skip.txt").write_text("no hook with a verified fact pack\n")
+                print("No hook passed the gate, skipping this run (nothing will be posted).")
+                return
+            print(f"chosen hook ({CHOSEN['score']}): {CHOSEN['hook']}")
+        def _fix_scene1(d):
+            d["scenes"][0][VK] = CHOSEN["hook"]
+            d["scenes"][0]["caption"] = CHOSEN["hook"]
+            d["title"] = CHOSEN["hook"][:95]      # the hook is the title: a curiosity title, not a keyword label
+            return d
 
-    if CHOSEN:
-        import hook_gate
-        ck_models = [MODEL] + [m for m in FALLBACK_MODELS if m != MODEL]
-        data = None
-        passed = False
-        for attempt in range(1, 3):                       # up to 2 fresh drafts
-            data = _fix_scene1(plan(hist))
-            for fix in range(0, 4):                       # check, then repair only the flagged lines (3 repairs)
-                lines = [sc[VK] for sc in data["scenes"]]
-                ok, problems = hook_gate.check_script(lines, CHOSEN.get("fact", ""), ck_models, pack=CHOSEN.get("pack"))
-                print(f"script fact check (draft {attempt}, repair {fix}): {'PASS' if ok else 'FAIL ' + str(problems)}")
-                if ok:
-                    passed = True
+        if CHOSEN:
+            import hook_gate
+            ck_models = hook_gate.lite_first([MODEL] + [m for m in FALLBACK_MODELS if m != MODEL])
+            data = None
+            passed = False
+            for attempt in range(1, 3):                       # up to 2 fresh drafts
+                data = _fix_scene1(plan(hist))
+                last_problems = []
+                for fix in range(0, 4):                       # check, then repair only the flagged lines (3 repairs)
+                    lines = [sc[VK] for sc in data["scenes"]]
+                    ok, problems = hook_gate.check_script(lines, CHOSEN.get("fact", ""), ck_models, pack=CHOSEN.get("pack"))
+                    print(f"script fact check (draft {attempt}, repair {fix}): {'PASS' if ok else 'FAIL ' + str(problems)}")
+                    if ok:
+                        passed = True
+                        break
+                    last_problems = problems
+                    if fix == 3:
+                        break
+                    new_lines = hook_gate.repair_lines(lines, problems, CHOSEN.get("fact", ""), ck_models, pack=CHOSEN.get("pack"))
+                    if not new_lines:
+                        print("repair gave no usable answer")
+                        break
+                    for sc, nl in zip(data["scenes"], new_lines):
+                        sc[VK] = nl
+                        sc["caption"] = nl
+                    data = _fix_scene1(data)
+                if passed:
                     break
-                if fix == 3:
-                    break
-                new_lines = hook_gate.repair_lines(lines, problems, CHOSEN.get("fact", ""), ck_models, pack=CHOSEN.get("pack"))
-                if not new_lines:
-                    print("repair gave no usable answer")
-                    break
-                for sc, nl in zip(data["scenes"], new_lines):
-                    sc[VK] = nl
-                    sc["caption"] = nl
-                data = _fix_scene1(data)
-            if passed:
-                break
-        if not passed:
-            pathlib.Path("out").mkdir(exist_ok=True)
-            pathlib.Path("out/skip.txt").write_text("script failed the fact check\n")
-            print("Script failed the fact check, skipping this run (nothing will be posted).")
-            return
-    else:
-        data = plan(hist)
+                if last_problems:
+                    CHOSEN["script_feedback"] = "; ".join(last_problems)[:600]
+            if not passed:
+                pathlib.Path("out").mkdir(exist_ok=True)
+                pathlib.Path("out/skip.txt").write_text("script failed the fact check\n")
+                print("Script failed the fact check, skipping this run (nothing will be posted).")
+                return
+        else:
+            data = plan(hist)
+    except _hg.GeminiUnavailable as e:
+        pathlib.Path("out").mkdir(exist_ok=True)
+        pathlib.Path("out/skip.txt").write_text("Gemini quota or server error, not a content failure\n")
+        print(f"Gemini unavailable ({e}). This is a quota/server problem, not a failed fact check. Skipping this run, try again later.")
+        return
     VOICE, TTS_RATE, TTS_PITCH = pick_voice_for_script(data)
     forced = os.environ.get("CAPTION_STYLE", "").strip().lower()
     NO_STYLES = {"typewriter-hud", "tech-widgets", "blur-focus"}   # green terminal / dim blurry captions look off-brand
@@ -1436,7 +1461,7 @@ def main():
     script_text = "\n".join(script_lines) + f"\n\ncaption style: {CUR_NAME}\n"
     (OUT / "script.txt").write_text(script_text, encoding="utf-8")
     print("----- SCRIPT -----\n" + script_text + "------------------")
-    HIST.write_text(json.dumps((hist + [data["title"]] + ([CHOSEN["fact"]] if CHOSEN and CHOSEN.get("fact") else []) + ([CHOSEN["subject"]] if CHOSEN and CHOSEN.get("subject") else []))[-120:], ensure_ascii=False), encoding="utf-8")
+    HIST.write_text(json.dumps((hist + [data["title"]] + ([CHOSEN["subject"]] if CHOSEN and CHOSEN.get("subject") else []))[-120:], ensure_ascii=False), encoding="utf-8")
     print(f"Voice used: {VOICE}  rate {TTS_RATE}  pitch {TTS_PITCH}")
     print(f"Done ({KIND}, {total:.0f}s):", meta["title"])
 
