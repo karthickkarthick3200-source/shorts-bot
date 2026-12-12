@@ -1315,7 +1315,7 @@ def main():
         import hook_gate
         CHOSEN = hook_gate.pick_hook(
             hist, EVERGREEN_IDEAS, read_trends(), [MODEL] + [m for m in FALLBACK_MODELS if m != MODEL], NICHE,
-            min_score=int(os.environ.get("HOOK_MIN", "70")),
+            min_score=int(os.environ.get("HOOK_MIN", "60")),
             rounds=int(os.environ.get("HOOK_ROUNDS", "3")),
             per_round=int(os.environ.get("HOOK_PER_ROUND", "10")))
         if not CHOSEN:   # nothing good enough: do NOT post a weak video; the workflow skips upload when out/skip.txt exists
