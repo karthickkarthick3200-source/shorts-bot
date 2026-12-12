@@ -100,6 +100,21 @@ def _as_list(data, key):
     return []
 
 
+def _stem(w):
+    w = w.lower()
+    return w[:-1] if w.endswith("s") and len(w) > 3 and not w.endswith("ss") else w
+
+
+def _subject_seen(subject, hist):
+    """True if the head noun of the subject (e.g. 'whale' in 'blue whale') already appears in the last 60 history lines."""
+    toks = [t for t in re.findall(r"[a-z]+", str(subject).lower()) if len(t) > 2]
+    if not toks:
+        return False
+    head = _stem(toks[-1])
+    seen = {_stem(w) for h in hist[-60:] for w in re.findall(r"[a-z]+", str(h).lower())}
+    return head in seen
+
+
 STOP = {"the", "a", "an", "of", "to", "in", "on", "and", "or", "is", "are", "why", "how", "what", "does", "do",
         "can", "your", "you", "it", "its", "that", "this", "with", "for", "by", "from", "if", "at", "as"}
 BAD_OPENERS = ("did you know", "ever wonder", "have you ever wondered", "hi ", "hello", "hey ", "welcome", "today we")
@@ -145,7 +160,7 @@ For EACH candidate do two things in this order:
 2. "hook": the first spoken line of the Short, built ONLY from that fact. The hook must not claim anything the fact does not say.
 Hook rules:
 - 10 to 13 words (15 absolute maximum, longer hooks are thrown away), ONE sentence, simple spoken English.
-- The surprising fact or the question must land in the FIRST 5 words. No filler opening such as "Your years pass quickly" or "Before you walk past".
+- Open an INFORMATION GAP: name the surprise or the contrast, but HOLD BACK the answer (the reason, the how) for the next lines. A hook that states the complete fact leaves the viewer nothing to wait for and is thrown away. It must contain a question mark or the word "but". No filler opening such as "Your years pass quickly" or "Before you walk past".
 - It must read like a sentence a real person would say. Never force 'you' into it.
 - use a number ONLY if it is in your fact. Do NOT use 'never', 'always', 'every' or 'all' unless the fact is truly that absolute; prefer 'almost never', 'rarely', 'about'.
 - Shapes (shapes only, do NOT reuse the example facts or subjects):
@@ -154,7 +169,7 @@ Hook rules:
   3. Action: "[Subject] can [true surprising ability with a number]. Why?"
 No 'did you know', no greeting, no medical advice.
 Earlier titles to avoid, and do not reuse their main subject: {json.dumps(recent[-40:], ensure_ascii=False)}{feedback}
-Return JSON only: {{"items":[{{"title":"<max 70 chars, clear and true>","fact":"<the fact>","hook":"<the hook>"}}]}}"""
+Return JSON only: {{"items":[{{"title":"<max 70 chars>","subject":"<the ONE main animal, object or place, 1-2 words, singular, e.g. lightning, blue whale, octopus>","fact":"<the fact>","hook":"<the hook>"}}]}}"""
 
 
 def _check_prompt(items):
@@ -162,7 +177,7 @@ def _check_prompt(items):
     return f"""You are a strict fact-checker AND a short-video hook judge for a science facts channel.
 For each item answer two things.
 1. ok: true only if (a) the FACT is true and widely documented (textbooks, NASA, encyclopedias), including every number, and (b) the HOOK claims nothing beyond the fact (no exaggeration, no false absolutes), and (c) the HOOK is a sensible sentence a person would say. If unsure, false.
-2. score: 1 to 10 for how well the HOOK stops a scrolling viewer in 2 seconds. Reward: the surprising fact or question lands in the first 5 words, a clear contrast or number, easy for anyone to understand, natural spoken English. Punish: filler openings, forced 'you', vague words, a payoff that arrives late, clickbait that promises more than the fact.
+2. score: 1 to 10 for how well the HOOK stops a scrolling viewer. Reward: it opens an information gap (a surprising contrast or a question whose answer is NOT given yet), so the viewer must keep watching to learn the answer; clear, easy for anyone, natural spoken English. Punish hard (score 5 or lower): a hook that states the complete fact or answer (nothing left to wait for), filler openings, forced 'you', vague words, clickbait that promises more than the fact. A good question or contrast hook scores 8 or more; a plain fact statement scores 5 or less.
 {lines}
 Return JSON only: {{"results":[{{"i":0,"ok":true,"score":8,"reason":"short"}}]}}"""
 
@@ -180,7 +195,7 @@ def pick_hook(hist, ideas, trends, models, niche, min_score=0, judge_min=7, roun
         data = ask(_candidate_prompt(niche, ideas, trends, hist, per_round, feedback + avoid_txt), models)
         items = _as_list(data, "items")
         cands = []
-        drop = {"duplicate": 0, "length": 0, "opener": 0, "repeat": 0}
+        drop = {"duplicate": 0, "length": 0, "opener": 0, "repeat": 0, "nogap": 0, "subject": 0}
         for it in items:
             h = str(it.get("hook", "")).strip()
             t = str(it.get("title", "")).strip()
@@ -197,6 +212,18 @@ def pick_hook(hist, ideas, trends, models, niche, min_score=0, judge_min=7, roun
             if h.lower().startswith(BAD_OPENERS):
                 drop["opener"] += 1
                 continue
+            if "?" not in h and " but " not in h.lower():
+                drop["nogap"] += 1
+                if drop["nogap"] <= 2:
+                    print(f"   no information gap (states the whole fact): {h}")
+                continue
+            subj = str(it.get("subject", "")).strip()
+            if subj and _subject_seen(subj, hist):
+                avoid.add(subj[:40])
+                drop["subject"] += 1
+                if drop["subject"] <= 3:
+                    print(f"   subject '{subj}' already covered: {h}")
+                continue
             rp = _repeats(h + " " + t, hist)
             if rp:
                 avoid.add(str(rp)[:60])
@@ -206,7 +233,7 @@ def pick_hook(hist, ideas, trends, models, niche, min_score=0, judge_min=7, roun
                 continue
             sc = score(h)
             if sc >= min_score:
-                cands.append({"title": t[:70], "hook": h, "fact": str(it.get("fact", "")).strip(), "score": sc})
+                cands.append({"title": t[:70], "subject": subj, "hook": h, "fact": str(it.get("fact", "")).strip(), "score": sc})
         print(f"hook_gate round {rnd}: {len(items)} written, {len(cands)} usable | dropped {drop}")
         if not cands:
             continue
@@ -261,3 +288,28 @@ Return JSON only: {{"ok":true,"problems":[]}}  (ok is true ONLY when problems is
         return False, ["script check gave no usable answer"]
     problems = [str(p)[:160] for p in (res.get("problems") or [])]
     return (res.get("ok") is True and not problems), problems
+
+
+def repair_lines(lines, problems, fact, models, ask=ask_gemini):
+    """Fix only the flagged lines. Line 1 (the hook) never changes. Returns a new list of the same length, or None."""
+    numbered = "\n".join(f"{i + 1}. {l}" for i, l in enumerate(lines))
+    prompt = f"""You edit the narration of a 20-second science Short. Line 1 is the fixed hook and must not change.
+Verified core fact: {fact or "(none)"}
+Current lines:
+{numbered}
+A fact-checker found these problems: {json.dumps(problems, ensure_ascii=False)}
+Rewrite ONLY the flagged lines (and any line you must change to avoid repeating another). Keep every other line exactly as it is.
+Rules: each line is ONE sentence of 8 to 11 words; every claim true and widely documented (do not add new numbers you are not certain of);
+stay on the hook's one question; no line repeats another; the last line gives a short answer or twist about the SAME subject and may end with a short question about that same subject, never a new topic.
+Return JSON only: {{"lines":["line 1","line 2", "..."]}} with exactly {len(lines)} lines."""
+    res = ask(prompt, models)
+    new = None
+    if isinstance(res, dict):
+        new = res.get("lines")
+    elif isinstance(res, list) and res and all(isinstance(x, str) for x in res):
+        new = res
+    if not isinstance(new, list) or len(new) != len(lines) or not all(isinstance(x, str) and x.strip() for x in new):
+        return None
+    new = [x.strip() for x in new]
+    new[0] = lines[0]
+    return new
