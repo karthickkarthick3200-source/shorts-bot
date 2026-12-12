@@ -183,7 +183,7 @@ Return JSON only: {{"results":[{{"i":0,"ok":true,"score":8,"reason":"short"}}]}}
 
 
 # ---------------- main entry ----------------
-def pick_hook(hist, ideas, trends, models, niche, min_score=0, judge_min=7, rounds=4, per_round=10, ask=ask_gemini):
+def pick_hook(hist, ideas, trends, models, niche, min_score=0, judge_min=7, rounds=4, per_round=10, ask=ask_gemini, all_good=False):
     """Return {"title","hook","fact","score","judge"} or None.
     A hook is posted only if the fact check passes AND the judge scores it >= judge_min (1-10).
     min_score is the old rule-based score; 0 means it is only logged, not used to reject."""
@@ -261,7 +261,7 @@ def pick_hook(hist, ideas, trends, models, niche, min_score=0, judge_min=7, roun
                 rejected.append(f'- "{c["hook"]}" was rejected: {why}')
         if good:
             good.sort(key=lambda c: (-c["judge"], -c["score"]))
-            return good[0]
+            return good if all_good else good[0]
         feedback = ""
         if rejected:
             feedback += "\nThese hooks were REJECTED by the fact-checker. Do not make claims like these:\n" + "\n".join(rejected[-5:]) + "\n"
@@ -270,31 +270,66 @@ def pick_hook(hist, ideas, trends, models, niche, min_score=0, judge_min=7, roun
     return None
 
 
-# ---------------- whole-script fact check ----------------
-def check_script(lines, fact, models, ask=ask_gemini):
-    """Check every narration line (not only the hook). Returns (ok, problems list)."""
+# ---------------- verified fact pack + whole-script check ----------------
+def fact_pack(hook, fact, models, ask=ask_gemini):
+    """Write 4 supporting facts for the hook, have a stronger model verify them, return >= 3 verified facts or None."""
+    strong = (models[1:] + models[:1]) if len(models) > 1 else models
+    prompt = f"""A 20-second science Short opens with this hook: "{hook}"
+Core fact: {fact}
+Give exactly 4 DIFFERENT facts that explain or deepen it (the how or why behind the hook). Each fact: one sentence of at most 14 words, true and widely documented
+(textbook, NASA, encyclopedia level), concrete, no number you are not certain of, none repeating the core fact or each other, none about a different topic.
+Return JSON only: {{"facts":["...","...","...","..."]}}"""
+    res = ask(prompt, strong)
+    facts = res.get("facts") if isinstance(res, dict) else (res if isinstance(res, list) else None)
+    if not isinstance(facts, list):
+        return None
+    facts = [str(f).strip() for f in facts if str(f).strip()][:5]
+    if len(facts) < 3:
+        return None
+    items = [{"fact": f, "hook": f} for f in facts]   # judge each supporting fact on its own
+    chk = _as_list(ask(_check_prompt(items), models), "results")
+    ok = {r.get("i") for r in chk if r.get("ok") is True}
+    good = [f for i, f in enumerate(facts) if i in ok]
+    for i, f in enumerate(facts):
+        print(f"   pack {'PASS' if i in ok else 'REJECT'}: {f}")
+    return good[:4] if len(good) >= 3 else None
+
+
+def check_script(lines, fact, models, ask=ask_gemini, pack=None):
+    """Check every narration line. Only real errors block: false / exaggerated / the same fact repeated. Returns (ok, problems)."""
     numbered = "\n".join(f"{i + 1}. {l}" for i, l in enumerate(lines))
+    allowed = ("\nVerified supporting facts (a line that says one of these is acceptable): " + " | ".join(pack)) if pack else ""
     prompt = f"""You are a strict fact-checker for a science facts channel. Below is the narration of a 20-second Short.
-Verified core fact: {fact or "(none given)"}
+Verified core fact: {fact or "(none given)"}{allowed}
 {numbered}
-List every line that: states something false or not widely documented, exaggerates, uses a wrong number, contradicts another line,
-repeats the same fact as an earlier line, or drifts away from the Short's one question. If unsure about a claim, list it.
-Return JSON only: {{"ok":true,"problems":[]}}  (ok is true ONLY when problems is empty; each problem: "line N: what is wrong")"""
+Report ONLY these problem types, per line:
+- "false": the line states something false, wrong, or not widely documented (including a wrong number or mechanism).
+- "exaggerated": the line overstates (false absolutes like always/never/all, 'without any risk').
+- "repeat": the line says nearly the same fact as an earlier line.
+Do NOT report style, pacing, drifting, wording or the ending. A line that matches a verified fact above is fine. If a line is merely incomplete but true, do not report it.
+Return JSON only: {{"problems":[{{"line":3,"type":"false","note":"short reason"}}]}}  (an empty list when everything is fine)"""
     check_models = (models[1:] + models[:1]) if len(models) > 1 else models
     res = ask(prompt, check_models)
     if isinstance(res, list):
-        res = res[0] if res and isinstance(res[0], dict) else {}
-    if not isinstance(res, dict) or "ok" not in res:
+        res = {"problems": res}
+    if not isinstance(res, dict) or "problems" not in res:
         return False, ["script check gave no usable answer"]
-    problems = [str(p)[:160] for p in (res.get("problems") or [])]
-    return (res.get("ok") is True and not problems), problems
+    problems = []
+    for p in (res.get("problems") or []):
+        if isinstance(p, dict):
+            if str(p.get("type", "")).lower() in ("false", "exaggerated", "repeat"):
+                problems.append(f"line {p.get('line')}: {p.get('type')}: {str(p.get('note', ''))[:110]}")
+        else:
+            problems.append(str(p)[:140])
+    return (not problems), problems
 
 
-def repair_lines(lines, problems, fact, models, ask=ask_gemini):
+def repair_lines(lines, problems, fact, models, ask=ask_gemini, pack=None):
     """Fix only the flagged lines. Line 1 (the hook) never changes. Returns a new list of the same length, or None."""
     numbered = "\n".join(f"{i + 1}. {l}" for i, l in enumerate(lines))
     prompt = f"""You edit the narration of a 20-second science Short. Line 1 is the fixed hook and must not change.
 Verified core fact: {fact or "(none)"}
+Verified supporting facts you may use: {json.dumps(pack or [], ensure_ascii=False)}
 Current lines:
 {numbered}
 A fact-checker found these problems: {json.dumps(problems, ensure_ascii=False)}
