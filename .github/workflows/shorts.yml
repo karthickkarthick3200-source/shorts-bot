@@ -1,7 +1,10 @@
 name: shorts
 on:
   schedule:
-    - cron: "0 7 * * *"   # 1 Short a day: 12:30 IST
+    - cron: "30 2 * * *"  # Short 1: 08:00 IST
+    - cron: "0 7 * * *"   # Short 2: 12:30 IST
+    - cron: "0 12 * * *"  # Short 3: 17:30 IST
+    - cron: "0 16 * * *"  # Short 4: 21:30 IST
   workflow_dispatch:
     inputs:
       kind:
@@ -54,8 +57,14 @@ jobs:
           VOICE_EN: ${{ vars.VOICE_EN }}
           IMAGE_STYLE: ${{ vars.IMAGE_STYLE }}
           CHANNEL_LANG: en
+          HOOK_MIN: "70"
+          HOOK_ROUNDS: "3"
+          HOOK_PER_ROUND: "10"
+      - name: No hook passed (nothing will be posted)
+        if: ${{ hashFiles('out/skip.txt') != '' }}
+        run: echo "Hook gate skipped this run, no video was made or posted."
       - name: Save test video (only when publish is unticked)
-        if: ${{ env.PUBLISH == 'false' }}
+        if: ${{ env.PUBLISH == 'false' && hashFiles('out/skip.txt') == '' }}
         uses: actions/upload-artifact@v4
         with:
           name: test-video
@@ -63,7 +72,7 @@ jobs:
           retention-days: 3
       - name: Temporary public URL
         id: rel
-        if: ${{ env.KIND == 'short' && env.PUBLISH == 'true' }}
+        if: ${{ env.KIND == 'short' && env.PUBLISH == 'true' && hashFiles('out/skip.txt') == '' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -73,7 +82,7 @@ jobs:
           echo "url=https://github.com/${{ github.repository }}/releases/download/$TAG/final.mp4" >> "$GITHUB_OUTPUT"
           if [ -f out/thumb.jpg ]; then echo "cover=https://github.com/${{ github.repository }}/releases/download/$TAG/thumb.jpg" >> "$GITHUB_OUTPUT"; fi
       - name: Upload to YouTube
-        if: ${{ env.PUBLISH == 'true' }}
+        if: ${{ env.PUBLISH == 'true' && hashFiles('out/skip.txt') == '' }}
         run: python upload_youtube.py
         env:
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
