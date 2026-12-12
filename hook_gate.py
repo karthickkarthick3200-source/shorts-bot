@@ -141,7 +141,7 @@ def _candidate_prompt(niche, ideas, trends, recent, n, feedback=""):
 Write {n} DIFFERENT candidates, each about a DIFFERENT subject, drawn from these idea areas:
 {menu}{tr}
 Each hook:
-- 9 to 15 words, ONE sentence, simple everyday English that sounds natural when spoken aloud.
+- 10 to 13 words (never more than 14), ONE sentence, simple everyday English that sounds natural when spoken aloud.
 - says 'you' or 'your' within the first 6 words.
 - hints at something the viewer could lose, risk, never see or never feel (a real stake, not fear-mongering).
 - leaves a curiosity gap using why, how, but, almost or never.
@@ -149,7 +149,7 @@ Each hook:
 - Use ONE of these two shapes (vary the wording across candidates). They are shapes only: do NOT reuse the example facts or subjects.
   1. "Your [thing] [real number fact], but why does it never [stop/fail/run out]?"  e.g. "Your heart beats about 100,000 times a day, but why does it never stop?"
   2. "Before you [tiny action], why does [subject] never [verb] for even 1 [unit]?"  e.g. "Before you finish this, why does your heart never stop for even 1 second?"
-- COUNT THE WORDS: 15 words maximum. A hook longer than 15 words is thrown away.
+- COUNT THE WORDS before answering: 13 words is the target, 15 is the absolute maximum. Longer hooks are thrown away.
 Hard rules: every claim must be true and widely documented. Never invent a number, a time or a statistic. No exaggeration
 (nothing like 'you would die in 3 seconds'), no medical advice, no 'did you know', no greeting.
 Earlier titles to avoid, and do not reuse their main subject: {json.dumps(recent[-40:], ensure_ascii=False)}{feedback}
@@ -186,6 +186,8 @@ def pick_hook(hist, ideas, trends, models, niche, min_score=70, rounds=4, per_ro
             n = len(h.split())
             if not (6 <= n <= 15):
                 drop["length"] += 1
+                if drop["length"] <= 2:
+                    print(f"   too long/short ({n} words): {h}")
                 continue
             if h.lower().startswith(BAD_OPENERS):
                 drop["opener"] += 1
@@ -203,8 +205,13 @@ def pick_hook(hist, ideas, trends, models, niche, min_score=70, rounds=4, per_ro
         if not passing:
             feedback = _feedback(scored)
             continue
-        chk = ask(_check_prompt(passing), models)
-        ok = {r.get("i") for r in _as_list(chk, "results") if r.get("ok") is True}
+        check_models = (models[1:] + models[:1]) if len(models) > 1 else models   # a stronger model checks
+        chk = ask(_check_prompt(passing), check_models)
+        res = _as_list(chk, "results")
+        ok = {r.get("i") for r in res if r.get("ok") is True}
+        for i, p in enumerate(passing):
+            why = next((str(r.get("reason", ""))[:90] for r in res if r.get("i") == i), "no verdict")
+            print(f"   fact check {'PASS' if i in ok else 'REJECT'} ({p['score']}): {p['hook']} -- {why}")
         good = [p for i, p in enumerate(passing) if i in ok]
         print(f"hook_gate round {rnd}: {len(passing)} scored >= {min_score}, {len(good)} passed the fact check")
         if good:
