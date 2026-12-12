@@ -65,24 +65,146 @@ def score(t):
 
 
 # ---------------- Gemini helper ----------------
-def ask_gemini(prompt, models, tries=3):
+# Free-tier reality (late 2026): the *lite* models allow roughly 10-15 requests/minute and ~500/day, the full Flash models only
+# ~5/minute and ~20/day, and every model has its own bucket. So: lite models do the bulk of the work, the full Flash models are
+# used only for the few calls where accuracy matters most (fact-pack verification and the script fact check).
+class GeminiUnavailable(Exception):
+    """Every model failed (quota 429 or server errors). Callers must NOT treat this as a failed fact check."""
+
+
+class QuotaError(Exception):
+    """HTTP 429. `delay` is how long Google says to wait (seconds) or None. `dead` = daily/zero quota, do not retry this model."""
+    def __init__(self, delay=None, dead=False):
+        super().__init__(f"HTTP 429 (quota){'' if delay is None else f', retry in {delay:.0f}s'}{', daily/zero limit' if dead else ''}")
+        self.delay = delay
+        self.dead = dead
+
+
+class ModelError(Exception):
+    """The model itself is unusable for this key (HTTP 400/401/403/404) or was already marked dead in this run."""
+
+
+_dead_until = {}
+
+
+def mark_dead(model, seconds):
+    _dead_until[model] = time.time() + seconds
+
+
+def is_dead(model):
+    return _dead_until.get(model, 0) > time.time()
+
+
+def lite_first(models):
+    """Lite models first (cheap quota), full Flash models after them. Order inside each group is kept."""
+    return [m for m in models if "lite" in m] + [m for m in models if "lite" not in m]
+
+
+_last_call = {}
+GAP_LITE = float(os.environ.get("GEMINI_GAP_LITE", "6"))     # ~10 requests per minute
+GAP_FULL = float(os.environ.get("GEMINI_GAP_FULL", "13"))    # ~5 requests per minute
+
+
+def wait_gap(model="lite"):
+    gap = (GAP_LITE if "lite" in model else GAP_FULL) - (time.time() - _last_call.get(model, 0.0))
+    if gap > 0:
+        time.sleep(gap)
+    _last_call[model] = time.time()
+
+
+def strong_first(models):
+    """Full Flash models first, lite models last (used only for the accuracy-critical checks)."""
+    return [m for m in models if "lite" not in m] + [m for m in models if "lite" in m]
+
+
+def _retry_delay(resp):
+    """Seconds Google asks us to wait after a 429, or None."""
+    try:
+        for d in resp.json().get("error", {}).get("details", []):
+            v = d.get("retryDelay")
+            if v:
+                return float(str(v).rstrip("s"))
+    except Exception:
+        pass
+    m = re.search(r"retry in ([\d.]+)\s*s", getattr(resp, "text", "") or "", re.I)
+    return float(m.group(1)) if m else None
+
+
+def gemini_raw(model, body, timeout=90):
+    """ONE paced request. Returns the model's text. Raises QuotaError on 429, RuntimeError on server errors."""
     key = os.environ["GEMINI_API_KEY"]
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
+    if is_dead(model):
+        raise ModelError(f"{model} already marked unavailable for this run")
+    wait_gap(model)
+    r = requests.post(url, json=body, timeout=timeout)
+    if r.status_code == 429:
+        delay = _retry_delay(r)
+        txt = (getattr(r, "text", "") or "").lower()
+        daily = "limit: 0" in txt or "perday" in txt or "per day" in txt or (delay is not None and delay > 90)
+        if daily:
+            mark_dead(model, delay if (delay is not None and delay > 90) else 6 * 3600)
+        raise QuotaError(delay, dead=daily)
+    if r.status_code in (400, 401, 403, 404):   # bad/unavailable model for this key: do not retry it
+        mark_dead(model, 6 * 3600)
+        raise ModelError(f"HTTP {r.status_code} for {model}: {(getattr(r, 'text', '') or '')[:120]}")
+    if r.status_code in (500, 502, 503, 504):
+        raise RuntimeError(f"HTTP {r.status_code}")
+    r.raise_for_status()
+    return r.json()["candidates"][0]["content"]["parts"][0]["text"]
+
+
+def ask_gemini(prompt, models, tries=3, temperature=0.1):
     body = {"contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"responseMimeType": "application/json", "temperature": 1.0}}
+            "generationConfig": {"responseMimeType": "application/json", "temperature": temperature}}
+    last_err = "no model"
     for model in models:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
+        quota_hits = 0
         for a in range(tries):
             try:
-                r = requests.post(url, json=body, timeout=60)
-                if r.status_code in (429, 500, 502, 503, 504):
-                    raise RuntimeError(f"HTTP {r.status_code}")
-                r.raise_for_status()
-                return json.loads(r.json()["candidates"][0]["content"]["parts"][0]["text"])
+                return json.loads(gemini_raw(model, body))
+            except ModelError as e:
+                last_err = str(e)
+                print(f"hook_gate: {model} skipped ({e})")
+                break
+            except QuotaError as e:
+                last_err = str(e)
+                quota_hits += 1
+                # a daily/zero limit (or a long retry delay) means waiting is pointless: use the next model at once
+                if e.dead or quota_hits >= 2:
+                    if not e.dead:
+                        mark_dead(model, 90)
+                    print(f"hook_gate: {model} quota used up ({e}); switching to next model")
+                    break
+                w = min((e.delay if e.delay is not None else 20) + 1, 60)
+                print(f"hook_gate: {model} rate-limited ({e}); waiting {w:.0f}s once")
+                time.sleep(w)
             except Exception as e:
+                last_err = str(e)
                 w = 4 * (2 ** a) + random.uniform(0, 2)
                 print(f"hook_gate: {model} attempt {a + 1} failed ({e}); waiting {w:.0f}s")
                 time.sleep(w)
-    return None
+    raise GeminiUnavailable(last_err)
+
+
+def _call_ask(ask, prompt, models, temperature):
+    if ask is ask_gemini:
+        return ask(prompt, models, temperature=temperature)
+    return ask(prompt, models)
+
+
+def _verdict_map(rows):
+    out = {}
+    for r in rows:
+        try:
+            out[int(r.get("i"))] = r
+        except (TypeError, ValueError):
+            pass
+    return out
+
+
+def _is_true(val):
+    return val if isinstance(val, bool) else str(val).strip().lower() == "true"
 
 
 # ---------------- helpers ----------------
@@ -102,7 +224,7 @@ def _as_list(data, key):
 
 def _stem(w):
     w = w.lower()
-    return w[:-1] if w.endswith("s") and len(w) > 3 and not w.endswith("ss") else w
+    return w[:-1] if w.endswith("s") and len(w) > 3 and not w.endswith(("ss", "us", "is")) else w
 
 
 def _subject_seen(subject, hist):
@@ -149,6 +271,29 @@ def _feedback(scored):
     return "\nYour last attempts scored too low. Rewrite in the same spirit but stronger:\n" + "\n".join(lines) + "\n"
 
 
+GENERIC = {"does", "why", "what", "how", "facts", "fact", "about", "scientists", "discover", "discovered", "animals", "animal", "world",
+           "earth", "human", "humans", "body", "years", "year", "using", "with", "that", "this", "from", "have", "were", "baby", "still",
+           "new", "most", "ever", "than", "make", "made", "much", "many", "just", "know", "learn", "simple", "easily", "beginners", "free"}
+
+
+def _covered_words(hist, limit=40):
+    """Most frequent subject words in recent titles / subject entries, so the writer avoids them from round 1."""
+    counts = {}
+    for h in hist[-60:]:
+        h = str(h)
+        words = re.findall(r"[A-Za-z]+", h)
+        if not words:
+            continue
+        titleish = sum(w[:1].isupper() for w in words) >= 0.6 * len(words) or len(words) <= 3
+        if not titleish:
+            continue
+        for w in words:
+            w = _stem(w.lower())
+            if len(w) >= 4 and w not in GENERIC and w not in STOP:
+                counts[w] = counts.get(w, 0) + 1
+    return [w for w, _ in sorted(counts.items(), key=lambda x: -x[1])][:limit]
+
+
 def _candidate_prompt(niche, ideas, trends, recent, n, feedback=""):
     menu = "\n".join(f"- {i}" for i in random.sample(ideas, min(6, len(ideas))))
     tr = f"\nTRENDS you may also use (well-known facts only):\n{trends}\n" if trends else ""
@@ -168,7 +313,8 @@ Hook rules:
   2. Direct curiosity: "Why does [subject] [true surprising thing]?"
   3. Action: "[Subject] can [true surprising ability with a number]. Why?"
 No 'did you know', no greeting, no medical advice.
-Earlier titles to avoid, and do not reuse their main subject: {json.dumps(recent[-40:], ensure_ascii=False)}{feedback}
+Earlier titles to avoid, and do not reuse their main subject: {json.dumps(recent[-60:], ensure_ascii=False)}
+Subjects ALREADY COVERED, never write about any of them: {", ".join(_covered_words(recent)) or "(none)"}{feedback}
 Return JSON only: {{"items":[{{"title":"<max 70 chars>","subject":"<the ONE main animal, object or place, 1-2 words, singular, e.g. lightning, blue whale, octopus>","fact":"<the fact>","hook":"<the hook>"}}]}}"""
 
 
@@ -192,7 +338,7 @@ def pick_hook(hist, ideas, trends, models, niche, min_score=0, judge_min=7, roun
     best = 0
     for rnd in range(1, rounds + 1):
         avoid_txt = ("\nThese subjects are ALREADY COVERED, pick completely different ones: " + "; ".join(sorted(avoid)[:12]) + "\n") if avoid else ""
-        data = ask(_candidate_prompt(niche, ideas, trends, hist, per_round, feedback + avoid_txt), models)
+        data = _call_ask(ask, _candidate_prompt(niche, ideas, trends, hist, per_round, feedback + avoid_txt), models, temperature=1.0)
         items = _as_list(data, "items")
         cands = []
         drop = {"duplicate": 0, "length": 0, "opener": 0, "repeat": 0, "nogap": 0, "subject": 0}
@@ -238,13 +384,12 @@ def pick_hook(hist, ideas, trends, models, niche, min_score=0, judge_min=7, roun
         if not cands:
             continue
         cands = cands[:10]
-        check_models = (models[1:] + models[:1]) if len(models) > 1 else models   # a stronger model judges
-        res = _as_list(ask(_check_prompt(cands), check_models), "results")
-        verdict = {r.get("i"): r for r in res}
+        res = _as_list(_call_ask(ask, _check_prompt(cands), models, temperature=0.1), "results")   # lite first: the pack and script checks re-verify with a stronger model
+        verdict = _verdict_map(res)
         good = []
         for i, c in enumerate(cands):
             r = verdict.get(i, {})
-            ok = r.get("ok") is True
+            ok = _is_true(r.get("ok"))
             try:
                 js = float(r.get("score", 0))
             except (TypeError, ValueError):
@@ -271,27 +416,40 @@ def pick_hook(hist, ideas, trends, models, niche, min_score=0, judge_min=7, roun
 
 
 # ---------------- verified fact pack + whole-script check ----------------
+def _pack_check_prompt(facts):
+    lines = "\n".join(f"{i}. {f}" for i, f in enumerate(facts))
+    return f"""You are a careful fact-checker for a science and history facts channel. Decide for each statement whether it is accurate
+according to mainstream, well-established sources (textbooks, NASA, encyclopedias, peer-reviewed work).
+ok=true if you are confident it is accurate and not misleading. ok=false only if it is wrong, misleading, or you genuinely believe it is disputed.
+Do not reject a statement just because it is specific or less famous. Give a short reason either way.
+{lines}
+Return JSON only: {{"results":[{{"i":0,"ok":true,"reason":"short"}}]}}"""
+
+
 def fact_pack(hook, fact, models, ask=ask_gemini):
     """Write 4 supporting facts for the hook, have a stronger model verify them, return >= 3 verified facts or None."""
-    strong = (models[1:] + models[:1]) if len(models) > 1 else models
+    strong = strong_first(models)
     prompt = f"""A 20-second science Short opens with this hook: "{hook}"
 Core fact: {fact}
 Give exactly 4 DIFFERENT facts that explain or deepen it (the how or why behind the hook). Each fact: one sentence of at most 14 words, true and widely documented
 (textbook, NASA, encyclopedia level), concrete, no number you are not certain of, none repeating the core fact or each other, none about a different topic.
 Return JSON only: {{"facts":["...","...","...","..."]}}"""
-    res = ask(prompt, strong)
+    res = _call_ask(ask, prompt, models, temperature=0.3)   # lite writes the candidate facts
     facts = res.get("facts") if isinstance(res, dict) else (res if isinstance(res, list) else None)
     if not isinstance(facts, list):
         return None
     facts = [str(f).strip() for f in facts if str(f).strip()][:5]
     if len(facts) < 3:
         return None
-    items = [{"fact": f, "hook": f} for f in facts]   # judge each supporting fact on its own
-    chk = _as_list(ask(_check_prompt(items), models), "results")
-    ok = {r.get("i") for r in chk if r.get("ok") is True}
-    good = [f for i, f in enumerate(facts) if i in ok]
+    chk = _as_list(_call_ask(ask, _pack_check_prompt(facts), strong, temperature=0.1), "results")   # a full Flash model verifies
+    verdict = _verdict_map(chk)
+    good = []
     for i, f in enumerate(facts):
-        print(f"   pack {'PASS' if i in ok else 'REJECT'}: {f}")
+        r = verdict.get(i, {})
+        ok = _is_true(r.get("ok"))
+        print(f"   pack {'PASS' if ok else 'REJECT'}: {f} -- {str(r.get('reason', 'no verdict'))[:100]}")
+        if ok:
+            good.append(f)
     return good[:4] if len(good) >= 3 else None
 
 
@@ -308,8 +466,7 @@ Report ONLY these problem types, per line:
 - "repeat": the line says nearly the same fact as an earlier line.
 Do NOT report style, pacing, drifting, wording or the ending. A line that matches a verified fact above is fine. If a line is merely incomplete but true, do not report it.
 Return JSON only: {{"problems":[{{"line":3,"type":"false","note":"short reason"}}]}}  (an empty list when everything is fine)"""
-    check_models = (models[1:] + models[:1]) if len(models) > 1 else models
-    res = ask(prompt, check_models)
+    res = _call_ask(ask, prompt, strong_first(models), temperature=0.1)
     if isinstance(res, list):
         res = {"problems": res}
     if not isinstance(res, dict) or "problems" not in res:
@@ -337,7 +494,7 @@ Rewrite ONLY the flagged lines (and any line you must change to avoid repeating 
 Rules: each line is ONE sentence of 8 to 11 words; every claim true and widely documented (do not add new numbers you are not certain of);
 stay on the hook's one question; no line repeats another; the last line gives a short answer or twist about the SAME subject and may end with a short question about that same subject, never a new topic.
 Return JSON only: {{"lines":["line 1","line 2", "..."]}} with exactly {len(lines)} lines."""
-    res = ask(prompt, models)
+    res = _call_ask(ask, prompt, models, temperature=0.3)
     new = None
     if isinstance(res, dict):
         new = res.get("lines")
