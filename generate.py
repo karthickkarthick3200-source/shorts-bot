@@ -28,7 +28,7 @@ _v = os.environ.get("VOICE" if TA else "VOICE_EN", "").strip()
 VOICE = _v if _v.startswith("ta-" if TA else "en-") else TAMIL_VOICES[0]
 if _v and VOICE != _v:
     print(f"VOICE variable '{_v}' does not match CHANNEL_LANG={CHANNEL_LANG}, using {VOICE} instead")
-TTS_RATE = os.environ.get("TTS_RATE", "").strip() or ("+4%" if TA else "+0%")
+TTS_RATE = os.environ.get("TTS_RATE", "").strip() or ("+4%" if TA else "+12%")
 TTS_PITCH = os.environ.get("TTS_PITCH", "").strip() or ("+0Hz" if TA else "+3Hz")
 
 print(f"VOICE IN USE: {VOICE}  rate={TTS_RATE}  pitch={TTS_PITCH}  (VOICE variable was: {_v or 'not set'})")
@@ -1335,7 +1335,8 @@ def main():
             data["title"] = CHOSEN["title"]
     VOICE, TTS_RATE, TTS_PITCH = pick_voice_for_script(data)
     forced = os.environ.get("CAPTION_STYLE", "").strip().lower()
-    pool = [k for k, v in STYLES.items() if v["fx"] != "basic"]
+    NO_STYLES = {"typewriter-hud", "tech-widgets", "blur-focus"}   # green terminal / dim blurry captions look off-brand
+    pool = [k for k, v in STYLES.items() if v["fx"] != "basic" and k not in NO_STYLES]
     CUR_NAME = forced if forced in STYLES else random.choice(pool)
     CUR_STYLE = STYLES[CUR_NAME]
     CHARACTER = str(data.get("character", "")).strip()[:300]
