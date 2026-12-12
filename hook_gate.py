@@ -114,7 +114,8 @@ def _repeats(text, recent):
     if not a: return False
     for r in recent:
         b = _bag(r)
-        if b and len(a & b) / min(len(a), len(b)) >= 0.5:
+        common = len(a & b)
+        if b and (common >= 3 or (len(b) >= 2 and common / len(b) >= 0.7)):
             return True
     return False
 
@@ -145,8 +146,10 @@ Each hook:
 - hints at something the viewer could lose, risk, never see or never feel (a real stake, not fear-mongering).
 - leaves a curiosity gap using why, how, but, almost or never.
 - includes ONE real, well-documented number written as digits ONLY if you are certain it is true. No number is better than a made-up one.
-- Pattern to follow (not words to copy): [You/Your] + [real surprising fact with a number], but why/how [open question with never/stop/lose]?
-- Two examples of the SHAPE only. Do NOT reuse their facts or subjects: "Your heart beats about 100,000 times a day, but why does it never stop?" and "You blink about 15 times a minute, but why do you never notice the dark?"
+- Use ONE of these two shapes (vary the wording across candidates). They are shapes only: do NOT reuse the example facts or subjects.
+  1. "Your [thing] [real number fact], but why does it never [stop/fail/run out]?"  e.g. "Your heart beats about 100,000 times a day, but why does it never stop?"
+  2. "Before you [tiny action], why does [subject] never [verb] for even 1 [unit]?"  e.g. "Before you finish this, why does your heart never stop for even 1 second?"
+- COUNT THE WORDS: 15 words maximum. A hook longer than 15 words is thrown away.
 Hard rules: every claim must be true and widely documented. Never invent a number, a time or a statistic. No exaggeration
 (nothing like 'you would die in 3 seconds'), no medical advice, no 'did you know', no greeting.
 Earlier titles to avoid, and do not reuse their main subject: {json.dumps(recent[-40:], ensure_ascii=False)}{feedback}
@@ -163,7 +166,7 @@ Return JSON only: {{"results":[{{"i":0,"ok":true,"reason":"short"}}]}}"""
 
 
 # ---------------- main entry ----------------
-def pick_hook(hist, ideas, trends, models, niche, min_score=70, rounds=3, per_round=10, ask=ask_gemini):
+def pick_hook(hist, ideas, trends, models, niche, min_score=70, rounds=4, per_round=10, ask=ask_gemini):
     """Return {"title","hook","score"} or None if no hook passes the score AND the fact check."""
     best_seen = 0
     seen = set()
@@ -172,21 +175,30 @@ def pick_hook(hist, ideas, trends, models, niche, min_score=70, rounds=3, per_ro
         data = ask(_candidate_prompt(niche, ideas, trends, hist, per_round, feedback), models)
         items = _as_list(data, "items")
         scored = []
+        drop = {"duplicate": 0, "length": 0, "opener": 0, "repeat": 0}
         for it in items:
             h = str(it.get("hook", "")).strip()
             t = str(it.get("title", "")).strip()
             if not h or h.lower() in seen:
+                drop["duplicate"] += 1
                 continue
             seen.add(h.lower())
             n = len(h.split())
-            if not (6 <= n <= 15) or h.lower().startswith(BAD_OPENERS) or _repeats(h + " " + t, hist):
+            if not (6 <= n <= 15):
+                drop["length"] += 1
+                continue
+            if h.lower().startswith(BAD_OPENERS):
+                drop["opener"] += 1
+                continue
+            if _repeats(h + " " + t, hist):
+                drop["repeat"] += 1
                 continue
             scored.append({"title": t[:70], "hook": h, "score": score(h)})
         scored.sort(key=lambda x: -x["score"])
         if scored:
             best_seen = max(best_seen, scored[0]["score"])
         print(f"hook_gate round {rnd}: {len(items)} written, {len(scored)} usable, "
-              f"top scores {[s['score'] for s in scored[:5]]}")
+              f"top scores {[s['score'] for s in scored[:5]]} | dropped {drop}")
         passing = [s for s in scored if s["score"] >= min_score][:8]
         if not passing:
             feedback = _feedback(scored)
