@@ -150,10 +150,11 @@ Hook rules:
 - use a number ONLY if it is in your fact. Never force a number like 1 into a sentence where it does not belong.
 - Do NOT use 'never', 'always', 'every' or 'all' unless the fact is truly that absolute. Prefer 'almost never', 'rarely', 'about'.
 - It must read like a sentence a real person would say. Nonsense like "why does 1 forest never lose 1 tree" is rejected.
-- Shapes (shapes only, do NOT reuse the example facts or subjects):
-  1. "Before you [tiny action], why does [subject] [true surprising thing]?"
-  2. "Why does [subject] [true surprising thing], but you almost never [notice it]?"
-  3. "Your [thing] [fact with number], but why [question]?"  e.g. "Your heart beats about 100,000 times a day, but why does it rarely tire?"
+- Shapes (shapes only, do NOT reuse the example facts or subjects). Every hook must make sense as a real sentence:
+  1. "Why does [subject] [true surprising thing], but you almost never [notice it]?"
+  2. "Your [thing] [fact with number], but why [question]?"  e.g. "Your heart beats about 100,000 times a day, but why does it rarely tire?"
+  3. "In the time it takes you to [blink / read this], [subject] [true thing with a number]. Why?"
+  Do NOT start with "Before you [unrelated action]". The action must be truly connected to the fact or do not use it.
 No 'did you know', no greeting, no medical advice.
 Earlier titles to avoid, and do not reuse their main subject: {json.dumps(recent[-40:], ensure_ascii=False)}{feedback}
 Return JSON only: {{"items":[{{"title":"<max 70 chars, clear and true>","fact":"<the fact>","hook":"<the hook>"}}]}}"""
@@ -171,14 +172,16 @@ Return JSON only: {{"results":[{{"i":0,"ok":true,"reason":"short"}}]}}"""
 
 
 # ---------------- main entry ----------------
-def pick_hook(hist, ideas, trends, models, niche, min_score=70, rounds=4, per_round=10, ask=ask_gemini):
+def pick_hook(hist, ideas, trends, models, niche, min_score=60, rounds=4, per_round=10, ask=ask_gemini):
     """Return {"title","hook","score"} or None if no hook passes the score AND the fact check."""
     best_seen = 0
     seen = set()
     feedback = ""
     rejected = []
+    avoid = set()
     for rnd in range(1, rounds + 1):
-        data = ask(_candidate_prompt(niche, ideas, trends, hist, per_round, feedback), models)
+        avoid_txt = ("\nThese subjects are ALREADY COVERED, pick completely different ones: " + "; ".join(sorted(avoid)[:12]) + "\n") if avoid else ""
+        data = ask(_candidate_prompt(niche, ideas, trends, hist, per_round, feedback + avoid_txt), models)
         items = _as_list(data, "items")
         scored = []
         drop = {"duplicate": 0, "length": 0, "opener": 0, "repeat": 0}
@@ -200,6 +203,7 @@ def pick_hook(hist, ideas, trends, models, niche, min_score=70, rounds=4, per_ro
                 continue
             rp = _repeats(h + " " + t, hist)
             if rp:
+                avoid.add(str(rp)[:60])
                 drop["repeat"] += 1
                 if drop["repeat"] <= 2:
                     print(f"   repeat of '{rp}': {h}")
