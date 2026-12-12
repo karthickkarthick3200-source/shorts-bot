@@ -254,7 +254,12 @@ def vt(sc):
     return sc.get("narration_ta") or sc.get("narration") or ""
 
 
+CHOSEN = None   # set in main() by hook_gate: {"title","hook","score"}
+
+
 def build_prompt(hist):
+    FIXED_HOOK_RULE = (f'- Scene 1 {VK} MUST be exactly this sentence, word for word: "{CHOSEN["hook"]}". '
+                       f'Build the whole video on it and keep every fact true.') if CHOSEN else ""
     recent = json.dumps(hist[-40:], ensure_ascii=False)
     trends = read_trends()
     use_evergreen = (not trends) or random.random() < 0.7
@@ -265,6 +270,8 @@ def build_prompt(hist):
     global COUNTDOWN, CUR_HOOK_STYLE
     fmt = random.choice(FORMATS)
     CUR_HOOK_STYLE = random.choice(HOOK_STYLES)
+    if CHOSEN:
+        CUR_HOOK_STYLE = "FIXED: scene 1 is the exact hook given below"
     COUNTDOWN = fmt.startswith("one animal, four surprising facts") and KIND == "short"
     if KIND == "long":
         return f"""You write fun, useful YouTube videos of about 4 minutes for viewers of all ages around the world, {SPOKEN}. Channel: {NICHE}.
@@ -289,8 +296,9 @@ Format for this video: {fmt}.
 HOOK STYLE FOR SCENE 1: {CUR_HOOK_STYLE}.
 Rules:
 - Exactly 6 scenes. Each {VK} is {WS} words, short sentences, ONE idea per scene. Scene 1 is at most {HOOK_MAX} words (the hook rule below). The whole video is about 20 to 28 seconds spoken.
-- Scenes 2-5 each give ONE true, surprising fact that builds on the hook, in a fast, curious tone.
-- Scene 6 loops back to the hook in one short line.
+- Scene 2 answers the hook's promise at once in plain words, no filler. Scenes 2-5 each give ONE true, surprising fact that builds on the hook, in a fast, curious tone. Put the single most surprising fact in scene 3 or 4, not scene 2.
+- Scene 6 delivers the payoff the hook promised in one vivid line the viewer can picture, echoes one key word of the hook, and ends with a short question to the viewer so people comment. Never just repeat the hook.
+{FIXED_HOOK_RULE}
 {RULES_COMMON}
 {JSON_KEYS.format(n=6)}"""
 
@@ -1301,7 +1309,27 @@ def main():
     print(f"generate.py v19 ({CHANNEL_LANG}) | visuals {VISUALS or 'stock'} | agnes {'yes' if AGNES_KEY else 'no'} | "
           f"pexels {'yes' if PEXELS else 'no'} pixabay {'yes' if PIXABAY else 'no'} | trends {'yes' if read_trends() else 'no'}")
     hist = json.loads(HIST.read_text()) if HIST.exists() else []
+    global CHOSEN
+    if KIND == "short" and not TA and os.environ.get("HOOK_GATE", "1") != "0":
+        import hook_gate
+        CHOSEN = hook_gate.pick_hook(
+            hist, EVERGREEN_IDEAS, read_trends(), [MODEL] + [m for m in FALLBACK_MODELS if m != MODEL], NICHE,
+            min_score=int(os.environ.get("HOOK_MIN", "70")),
+            rounds=int(os.environ.get("HOOK_ROUNDS", "3")),
+            per_round=int(os.environ.get("HOOK_PER_ROUND", "10")))
+        if not CHOSEN:   # nothing good enough: do NOT post a weak video; the workflow skips upload when out/skip.txt exists
+            pathlib.Path("out").mkdir(exist_ok=True)
+            pathlib.Path("out/skip.txt").write_text("no hook passed the score and fact check\n")
+            print("No hook passed the gate, skipping this run (nothing will be posted).")
+            return
+        print(f"chosen hook ({CHOSEN['score']}): {CHOSEN['hook']}")
     data = plan(hist)
+    if CHOSEN:   # make sure scene 1 is exactly the scored hook, whatever the model wrote
+        h = CHOSEN["hook"]
+        data["scenes"][0][VK] = h
+        data["scenes"][0]["caption"] = h
+        if CHOSEN.get("title"):
+            data["title"] = CHOSEN["title"]
     VOICE, TTS_RATE, TTS_PITCH = pick_voice_for_script(data)
     forced = os.environ.get("CAPTION_STYLE", "").strip().lower()
     pool = [k for k, v in STYLES.items() if v["fx"] != "basic"]
