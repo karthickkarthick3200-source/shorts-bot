@@ -61,9 +61,9 @@ jobs:
           HOOK_JUDGE_MIN: "7"
           HOOK_ROUNDS: "4"
           HOOK_PER_ROUND: "10"
-      - name: No hook passed (nothing will be posted)
+      - name: Run skipped (nothing will be posted)
         if: ${{ hashFiles('out/skip.txt') != '' }}
-        run: echo "Hook gate skipped this run, no video was made or posted."
+        run: echo "This run was skipped on purpose (hook or script did not pass the checks). See the Generate video log for the reason. Nothing was posted."
       - name: Save test video (only when publish is unticked)
         if: ${{ env.PUBLISH == 'false' && hashFiles('out/skip.txt') == '' }}
         uses: actions/upload-artifact@v4
