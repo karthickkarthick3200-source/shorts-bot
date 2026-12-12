@@ -86,6 +86,20 @@ def ask_gemini(prompt, models, tries=3):
 
 
 # ---------------- helpers ----------------
+def _as_list(data, key):
+    """Gemini sometimes answers with a bare list, sometimes {"items": [...]}, sometimes another key."""
+    if isinstance(data, list):
+        return [x for x in data if isinstance(x, dict)]
+    if isinstance(data, dict):
+        v = data.get(key)
+        if isinstance(v, list):
+            return [x for x in v if isinstance(x, dict)]
+        for v in data.values():
+            if isinstance(v, list):
+                return [x for x in v if isinstance(x, dict)]
+    return []
+
+
 STOP = {"the", "a", "an", "of", "to", "in", "on", "and", "or", "is", "are", "why", "how", "what", "does", "do",
         "can", "your", "you", "it", "its", "that", "this", "with", "for", "by", "from", "if", "at", "as"}
 BAD_OPENERS = ("did you know", "ever wonder", "have you ever wondered", "hi ", "hello", "hey ", "welcome", "today we")
@@ -105,7 +119,21 @@ def _repeats(text, recent):
     return False
 
 
-def _candidate_prompt(niche, ideas, trends, recent, n):
+FIX = {0: "add ONE real, well-known number as digits", 1: "say 'you' or 'your' in the first 6 words",
+       2: "add a stake word (never, lose, stop, before, die)", 3: "add why/how/but and end with a question",
+       4: "keep it 9 to 15 words"}
+
+
+def _feedback(scored):
+    if not scored: return ""
+    lines = []
+    for s in scored[:3]:
+        parts = [_specificity(s["hook"]), _address(s["hook"]), _stakes(s["hook"]), _curiosity(s["hook"]), _brevity(s["hook"])]
+        lines.append(f'- "{s["hook"]}" scored {s["score"]}; fix: {FIX[parts.index(min(parts))]}')
+    return "\nYour last attempts scored too low. Rewrite in the same spirit but stronger:\n" + "\n".join(lines) + "\n"
+
+
+def _candidate_prompt(niche, ideas, trends, recent, n, feedback=""):
     menu = "\n".join(f"- {i}" for i in random.sample(ideas, min(6, len(ideas))))
     tr = f"\nTRENDS you may also use (well-known facts only):\n{trends}\n" if trends else ""
     return f"""You write the FIRST SPOKEN LINE (the hook) of true, fascinating YouTube Shorts. Channel: {niche}.
@@ -117,10 +145,11 @@ Each hook:
 - hints at something the viewer could lose, risk, never see or never feel (a real stake, not fear-mongering).
 - leaves a curiosity gap using why, how, but, almost or never.
 - includes ONE real, well-documented number written as digits ONLY if you are certain it is true. No number is better than a made-up one.
-- Pattern to follow (not words to copy): [You/Your] + [real surprising fact], but why/how [open question]?
+- Pattern to follow (not words to copy): [You/Your] + [real surprising fact with a number], but why/how [open question with never/stop/lose]?
+- Two examples of the SHAPE only. Do NOT reuse their facts or subjects: "Your heart beats about 100,000 times a day, but why does it never stop?" and "You blink about 15 times a minute, but why do you never notice the dark?"
 Hard rules: every claim must be true and widely documented. Never invent a number, a time or a statistic. No exaggeration
 (nothing like 'you would die in 3 seconds'), no medical advice, no 'did you know', no greeting.
-Earlier titles to avoid, and do not reuse their main subject: {json.dumps(recent[-40:], ensure_ascii=False)}
+Earlier titles to avoid, and do not reuse their main subject: {json.dumps(recent[-40:], ensure_ascii=False)}{feedback}
 Return JSON only: {{"items":[{{"title":"<max 70 chars, clear and true>","hook":"<the hook>"}}]}}"""
 
 
@@ -138,9 +167,10 @@ def pick_hook(hist, ideas, trends, models, niche, min_score=70, rounds=3, per_ro
     """Return {"title","hook","score"} or None if no hook passes the score AND the fact check."""
     best_seen = 0
     seen = set()
+    feedback = ""
     for rnd in range(1, rounds + 1):
-        data = ask(_candidate_prompt(niche, ideas, trends, hist, per_round), models)
-        items = (data or {}).get("items") or []
+        data = ask(_candidate_prompt(niche, ideas, trends, hist, per_round, feedback), models)
+        items = _as_list(data, "items")
         scored = []
         for it in items:
             h = str(it.get("hook", "")).strip()
@@ -159,9 +189,10 @@ def pick_hook(hist, ideas, trends, models, niche, min_score=70, rounds=3, per_ro
               f"top scores {[s['score'] for s in scored[:5]]}")
         passing = [s for s in scored if s["score"] >= min_score][:8]
         if not passing:
+            feedback = _feedback(scored)
             continue
         chk = ask(_check_prompt(passing), models)
-        ok = {r.get("i") for r in (chk or {}).get("results", []) if r.get("ok") is True}
+        ok = {r.get("i") for r in _as_list(chk, "results") if r.get("ok") is True}
         good = [p for i, p in enumerate(passing) if i in ok]
         print(f"hook_gate round {rnd}: {len(passing)} scored >= {min_score}, {len(good)} passed the fact check")
         if good:
