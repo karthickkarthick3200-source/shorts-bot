@@ -28,7 +28,7 @@ _v = os.environ.get("VOICE" if TA else "VOICE_EN", "").strip()
 VOICE = _v if _v.startswith("ta-" if TA else "en-") else TAMIL_VOICES[0]
 if _v and VOICE != _v:
     print(f"VOICE variable '{_v}' does not match CHANNEL_LANG={CHANNEL_LANG}, using {VOICE} instead")
-TTS_RATE = os.environ.get("TTS_RATE", "").strip() or ("+4%" if TA else "+12%")
+TTS_RATE = os.environ.get("TTS_RATE", "").strip() or ("+4%" if TA else "+6%")
 TTS_PITCH = os.environ.get("TTS_PITCH", "").strip() or ("+0Hz" if TA else "+3Hz")
 
 print(f"VOICE IN USE: {VOICE}  rate={TTS_RATE}  pitch={TTS_PITCH}  (VOICE variable was: {_v or 'not set'})")
@@ -300,7 +300,7 @@ Rules:
 - Exactly 6 scenes. Each {VK} is {WS} words, short sentences, ONE idea per scene. Scene 1 is at most {HOOK_MAX} words (the hook rule below). The whole video is about 20 to 28 seconds spoken.
 - Scene 2 gives the REASON or a NEW detail. It must NOT repeat any number or fact already stated in the hook. Scenes 2-5 each give ONE true, surprising fact that builds on the hook, in a fast, curious tone, and every scene stays on the hook's one question (no drifting to a new topic). Put the single most surprising fact in scene 3 or 4.
 - At least 2 scenes must have image_prompts that SHOW what the words say: a side-by-side comparison, a close-up of the named body part, or the action itself (for example a calf standing up), not the same pose again.
-- Scene 6 delivers the payoff the hook promised in one vivid line and ends with one easy question the viewer can answer from their own life (for example "Would you rather ...?"). Never a question the viewer cannot act on. Never just repeat the hook.
+- Scene 6 delivers the payoff the hook promised in one vivid line about the SAME subject, then may end with one short easy question about that same subject. Never drift to a new topic, never add a new fact, never a question the viewer cannot answer. Never just repeat the hook.
 {FIXED_HOOK_RULE}
 {RULES_COMMON}
 {JSON_KEYS.format(n=6)}"""
@@ -354,7 +354,8 @@ def plan(hist):
     body = {"contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {"responseMimeType": "application/json"}}
     best = None
-    for model in [MODEL] + [m for m in FALLBACK_MODELS if m != MODEL]:
+    first = os.environ.get("SCRIPT_MODEL", "").strip() or (FALLBACK_MODELS[0] if FALLBACK_MODELS else MODEL)
+    for model in [first] + [m for m in [MODEL] + FALLBACK_MODELS if m != first]:   # the stronger model writes the script first
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
         for attempt in range(4):
             try:
@@ -1337,17 +1338,32 @@ def main():
         import hook_gate
         ck_models = [MODEL] + [m for m in FALLBACK_MODELS if m != MODEL]
         data = None
-        for attempt in range(1, 4):
+        passed = False
+        for attempt in range(1, 3):                       # up to 2 fresh drafts
             data = _fix_scene1(plan(hist))
-            ok, problems = hook_gate.check_script([sc[VK] for sc in data["scenes"]], CHOSEN.get("fact", ""), ck_models)
-            print(f"script fact check {attempt}: {'PASS' if ok else 'FAIL ' + str(problems)}")
-            if ok:
+            for fix in range(0, 4):                       # check, then repair only the flagged lines (3 repairs)
+                lines = [sc[VK] for sc in data["scenes"]]
+                ok, problems = hook_gate.check_script(lines, CHOSEN.get("fact", ""), ck_models)
+                print(f"script fact check (draft {attempt}, repair {fix}): {'PASS' if ok else 'FAIL ' + str(problems)}")
+                if ok:
+                    passed = True
+                    break
+                if fix == 3:
+                    break
+                new_lines = hook_gate.repair_lines(lines, problems, CHOSEN.get("fact", ""), ck_models)
+                if not new_lines:
+                    print("repair gave no usable answer")
+                    break
+                for sc, nl in zip(data["scenes"], new_lines):
+                    sc[VK] = nl
+                    sc["caption"] = nl
+                data = _fix_scene1(data)
+            if passed:
                 break
-            CHOSEN["script_feedback"] = " | ".join(problems)[:600]
-        else:
+        if not passed:
             pathlib.Path("out").mkdir(exist_ok=True)
-            pathlib.Path("out/skip.txt").write_text("script failed the fact check 3 times\n")
-            print("Script failed the fact check 3 times, skipping this run (nothing will be posted).")
+            pathlib.Path("out/skip.txt").write_text("script failed the fact check\n")
+            print("Script failed the fact check, skipping this run (nothing will be posted).")
             return
     else:
         data = plan(hist)
