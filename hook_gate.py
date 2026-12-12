@@ -145,16 +145,13 @@ For EACH candidate do two things in this order:
 2. "hook": the first spoken line of the Short, built ONLY from that fact. The hook must not claim anything the fact does not say.
 Hook rules:
 - 10 to 13 words (15 absolute maximum, longer hooks are thrown away), ONE sentence, simple spoken English.
-- say 'you' or 'your' within the first 6 words.
-- one real stake or tension (before, lose, stop, almost never) and a curiosity gap (why, how, but).
-- use a number ONLY if it is in your fact. Never force a number like 1 into a sentence where it does not belong.
-- Do NOT use 'never', 'always', 'every' or 'all' unless the fact is truly that absolute. Prefer 'almost never', 'rarely', 'about'.
-- It must read like a sentence a real person would say. Nonsense like "why does 1 forest never lose 1 tree" is rejected.
-- Shapes (shapes only, do NOT reuse the example facts or subjects). Every hook must make sense as a real sentence:
-  1. "Why does [subject] [true surprising thing], but you almost never [notice it]?"
-  2. "Your [thing] [fact with number], but why [question]?"  e.g. "Your heart beats about 100,000 times a day, but why does it rarely tire?"
-  3. "In the time it takes you to [blink / read this], [subject] [true thing with a number]. Why?"
-  Do NOT start with "Before you [unrelated action]". The action must be truly connected to the fact or do not use it.
+- The surprising fact or the question must land in the FIRST 5 words. No filler opening such as "Your years pass quickly" or "Before you walk past".
+- It must read like a sentence a real person would say. Never force 'you' into it.
+- use a number ONLY if it is in your fact. Do NOT use 'never', 'always', 'every' or 'all' unless the fact is truly that absolute; prefer 'almost never', 'rarely', 'about'.
+- Shapes (shapes only, do NOT reuse the example facts or subjects):
+  1. Comparison: "Humans take 9 months to be born, but [animal] takes [true number]. Why?"
+  2. Direct curiosity: "Why does [subject] [true surprising thing]?"
+  3. Action: "[Subject] can [true surprising ability with a number]. Why?"
 No 'did you know', no greeting, no medical advice.
 Earlier titles to avoid, and do not reuse their main subject: {json.dumps(recent[-40:], ensure_ascii=False)}{feedback}
 Return JSON only: {{"items":[{{"title":"<max 70 chars, clear and true>","fact":"<the fact>","hook":"<the hook>"}}]}}"""
@@ -162,28 +159,27 @@ Return JSON only: {{"items":[{{"title":"<max 70 chars, clear and true>","fact":"
 
 def _check_prompt(items):
     lines = "\n".join(f'{i}. FACT: {it.get("fact", "(none)")} | HOOK: {it["hook"]}' for i, it in enumerate(items))
-    return f"""You are a strict fact-checker for a science facts channel. For each item decide if:
-(a) the FACT is true and widely documented (textbooks, NASA, encyclopedias), including every number, and
-(b) the HOOK claims nothing beyond the fact (no exaggeration, no false absolutes like 'never'), and
-(c) the HOOK reads like a sensible sentence a person would say.
-Reject if any part fails or you are not sure.
+    return f"""You are a strict fact-checker AND a short-video hook judge for a science facts channel.
+For each item answer two things.
+1. ok: true only if (a) the FACT is true and widely documented (textbooks, NASA, encyclopedias), including every number, and (b) the HOOK claims nothing beyond the fact (no exaggeration, no false absolutes), and (c) the HOOK is a sensible sentence a person would say. If unsure, false.
+2. score: 1 to 10 for how well the HOOK stops a scrolling viewer in 2 seconds. Reward: the surprising fact or question lands in the first 5 words, a clear contrast or number, easy for anyone to understand, natural spoken English. Punish: filler openings, forced 'you', vague words, a payoff that arrives late, clickbait that promises more than the fact.
 {lines}
-Return JSON only: {{"results":[{{"i":0,"ok":true,"reason":"short"}}]}}"""
+Return JSON only: {{"results":[{{"i":0,"ok":true,"score":8,"reason":"short"}}]}}"""
 
 
 # ---------------- main entry ----------------
-def pick_hook(hist, ideas, trends, models, niche, min_score=60, rounds=4, per_round=10, ask=ask_gemini):
-    """Return {"title","hook","score"} or None if no hook passes the score AND the fact check."""
-    best_seen = 0
-    seen = set()
+def pick_hook(hist, ideas, trends, models, niche, min_score=0, judge_min=7, rounds=4, per_round=10, ask=ask_gemini):
+    """Return {"title","hook","fact","score","judge"} or None.
+    A hook is posted only if the fact check passes AND the judge scores it >= judge_min (1-10).
+    min_score is the old rule-based score; 0 means it is only logged, not used to reject."""
+    seen, avoid, rejected = set(), set(), []
     feedback = ""
-    rejected = []
-    avoid = set()
+    best = 0
     for rnd in range(1, rounds + 1):
         avoid_txt = ("\nThese subjects are ALREADY COVERED, pick completely different ones: " + "; ".join(sorted(avoid)[:12]) + "\n") if avoid else ""
         data = ask(_candidate_prompt(niche, ideas, trends, hist, per_round, feedback + avoid_txt), models)
         items = _as_list(data, "items")
-        scored = []
+        cands = []
         drop = {"duplicate": 0, "length": 0, "opener": 0, "repeat": 0}
         for it in items:
             h = str(it.get("hook", "")).strip()
@@ -208,31 +204,40 @@ def pick_hook(hist, ideas, trends, models, niche, min_score=60, rounds=4, per_ro
                 if drop["repeat"] <= 2:
                     print(f"   repeat of '{rp}': {h}")
                 continue
-            scored.append({"title": t[:70], "hook": h, "fact": str(it.get("fact", "")).strip(), "score": score(h)})
-        scored.sort(key=lambda x: -x["score"])
-        if scored:
-            best_seen = max(best_seen, scored[0]["score"])
-        print(f"hook_gate round {rnd}: {len(items)} written, {len(scored)} usable, "
-              f"top scores {[s['score'] for s in scored[:5]]} | dropped {drop}")
-        passing = [s for s in scored if s["score"] >= min_score][:8]
-        if not passing:
-            feedback = _feedback(scored)
+            sc = score(h)
+            if sc >= min_score:
+                cands.append({"title": t[:70], "hook": h, "fact": str(it.get("fact", "")).strip(), "score": sc})
+        print(f"hook_gate round {rnd}: {len(items)} written, {len(cands)} usable | dropped {drop}")
+        if not cands:
             continue
-        check_models = (models[1:] + models[:1]) if len(models) > 1 else models   # a stronger model checks
-        chk = ask(_check_prompt(passing), check_models)
-        res = _as_list(chk, "results")
-        ok = {r.get("i") for r in res if r.get("ok") is True}
-        for i, p in enumerate(passing):
-            why = next((str(r.get("reason", ""))[:90] for r in res if r.get("i") == i), "no verdict")
-            print(f"   fact check {'PASS' if i in ok else 'REJECT'} ({p['score']}): {p['hook']} -- {why}")
-            if i not in ok:
-                rejected.append(f'- "{p["hook"]}" was rejected: {why}')
-        good = [p for i, p in enumerate(passing) if i in ok]
-        if not good:
-            feedback = ("\nThese hooks scored well but were REJECTED by the fact-checker. Do not make claims like these:\n"
-                        + "\n".join(rejected[-5:]) + "\nWrite hooks from facts you are sure about.\n")
-        print(f"hook_gate round {rnd}: {len(passing)} scored >= {min_score}, {len(good)} passed the fact check")
+        cands = cands[:10]
+        check_models = (models[1:] + models[:1]) if len(models) > 1 else models   # a stronger model judges
+        res = _as_list(ask(_check_prompt(cands), check_models), "results")
+        verdict = {r.get("i"): r for r in res}
+        good = []
+        for i, c in enumerate(cands):
+            r = verdict.get(i, {})
+            ok = r.get("ok") is True
+            try:
+                js = float(r.get("score", 0))
+            except (TypeError, ValueError):
+                js = 0.0
+            c["judge"] = js
+            why = str(r.get("reason", "no verdict"))[:90]
+            tag = "PASS" if ok and js >= judge_min else ("REJECT-FACT" if not ok else "WEAK")
+            print(f"   {tag} judge {js:g}/10 rule {c['score']}: {c['hook']} -- {why}")
+            if ok:
+                best = max(best, js)
+            if ok and js >= judge_min:
+                good.append(c)
+            elif not ok:
+                rejected.append(f'- "{c["hook"]}" was rejected: {why}')
         if good:
+            good.sort(key=lambda c: (-c["judge"], -c["score"]))
             return good[0]
-    print(f"hook_gate: nothing reached {min_score} with a clean fact check (best score seen: {best_seen})")
+        feedback = ""
+        if rejected:
+            feedback += "\nThese hooks were REJECTED by the fact-checker. Do not make claims like these:\n" + "\n".join(rejected[-5:]) + "\n"
+        feedback += "\nHooks must hit a clear surprise in the first 5 words and sound like natural speech.\n"
+    print(f"hook_gate: nothing reached judge {judge_min}/10 with a clean fact check (best judged: {best:g})")
     return None
