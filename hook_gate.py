@@ -241,3 +241,23 @@ def pick_hook(hist, ideas, trends, models, niche, min_score=0, judge_min=7, roun
         feedback += "\nHooks must hit a clear surprise in the first 5 words and sound like natural speech.\n"
     print(f"hook_gate: nothing reached judge {judge_min}/10 with a clean fact check (best judged: {best:g})")
     return None
+
+
+# ---------------- whole-script fact check ----------------
+def check_script(lines, fact, models, ask=ask_gemini):
+    """Check every narration line (not only the hook). Returns (ok, problems list)."""
+    numbered = "\n".join(f"{i + 1}. {l}" for i, l in enumerate(lines))
+    prompt = f"""You are a strict fact-checker for a science facts channel. Below is the narration of a 20-second Short.
+Verified core fact: {fact or "(none given)"}
+{numbered}
+List every line that: states something false or not widely documented, exaggerates, uses a wrong number, contradicts another line,
+repeats the same fact as an earlier line, or drifts away from the Short's one question. If unsure about a claim, list it.
+Return JSON only: {{"ok":true,"problems":[]}}  (ok is true ONLY when problems is empty; each problem: "line N: what is wrong")"""
+    check_models = (models[1:] + models[:1]) if len(models) > 1 else models
+    res = ask(prompt, check_models)
+    if isinstance(res, list):
+        res = res[0] if res and isinstance(res[0], dict) else {}
+    if not isinstance(res, dict) or "ok" not in res:
+        return False, ["script check gave no usable answer"]
+    problems = [str(p)[:160] for p in (res.get("problems") or [])]
+    return (res.get("ok") is True and not problems), problems
