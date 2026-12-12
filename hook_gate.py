@@ -116,7 +116,7 @@ def _repeats(text, recent):
         b = _bag(r)
         common = len(a & b)
         if b and (common >= 3 or (len(b) >= 2 and common / len(b) >= 0.7)):
-            return True
+            return r
     return False
 
 
@@ -137,30 +137,35 @@ def _feedback(scored):
 def _candidate_prompt(niche, ideas, trends, recent, n, feedback=""):
     menu = "\n".join(f"- {i}" for i in random.sample(ideas, min(6, len(ideas))))
     tr = f"\nTRENDS you may also use (well-known facts only):\n{trends}\n" if trends else ""
-    return f"""You write the FIRST SPOKEN LINE (the hook) of true, fascinating YouTube Shorts. Channel: {niche}.
-Write {n} DIFFERENT candidates, each about a DIFFERENT subject, drawn from these idea areas:
+    return f"""You write true, fascinating YouTube Shorts. Channel: {niche}.
+Write {n} DIFFERENT candidates about {n} DIFFERENT subjects, drawn from these idea areas:
 {menu}{tr}
-Each hook:
-- 10 to 13 words (never more than 14), ONE sentence, simple everyday English that sounds natural when spoken aloud.
-- says 'you' or 'your' within the first 6 words.
-- hints at something the viewer could lose, risk, never see or never feel (a real stake, not fear-mongering).
-- leaves a curiosity gap using why, how, but, almost or never.
-- includes ONE real, well-documented number written as digits ONLY if you are certain it is true. No number is better than a made-up one.
-- Use ONE of these two shapes (vary the wording across candidates). They are shapes only: do NOT reuse the example facts or subjects.
-  1. "Your [thing] [real number fact], but why does it never [stop/fail/run out]?"  e.g. "Your heart beats about 100,000 times a day, but why does it never stop?"
-  2. "Before you [tiny action], why does [subject] never [verb] for even 1 [unit]?"  e.g. "Before you finish this, why does your heart never stop for even 1 second?"
-- COUNT THE WORDS before answering: 13 words is the target, 15 is the absolute maximum. Longer hooks are thrown away.
-Hard rules: every claim must be true and widely documented. Never invent a number, a time or a statistic. No exaggeration
-(nothing like 'you would die in 3 seconds'), no medical advice, no 'did you know', no greeting.
+For EACH candidate do two things in this order:
+1. "fact": ONE plain, true, widely documented sentence (textbook or NASA level), with one real number only if you are certain of it.
+2. "hook": the first spoken line of the Short, built ONLY from that fact. The hook must not claim anything the fact does not say.
+Hook rules:
+- 10 to 13 words (15 absolute maximum, longer hooks are thrown away), ONE sentence, simple spoken English.
+- say 'you' or 'your' within the first 6 words.
+- one real stake or tension (before, lose, stop, almost never) and a curiosity gap (why, how, but).
+- use a number ONLY if it is in your fact. Never force a number like 1 into a sentence where it does not belong.
+- Do NOT use 'never', 'always', 'every' or 'all' unless the fact is truly that absolute. Prefer 'almost never', 'rarely', 'about'.
+- It must read like a sentence a real person would say. Nonsense like "why does 1 forest never lose 1 tree" is rejected.
+- Shapes (shapes only, do NOT reuse the example facts or subjects):
+  1. "Before you [tiny action], why does [subject] [true surprising thing]?"
+  2. "Why does [subject] [true surprising thing], but you almost never [notice it]?"
+  3. "Your [thing] [fact with number], but why [question]?"  e.g. "Your heart beats about 100,000 times a day, but why does it rarely tire?"
+No 'did you know', no greeting, no medical advice.
 Earlier titles to avoid, and do not reuse their main subject: {json.dumps(recent[-40:], ensure_ascii=False)}{feedback}
-Return JSON only: {{"items":[{{"title":"<max 70 chars, clear and true>","hook":"<the hook>"}}]}}"""
+Return JSON only: {{"items":[{{"title":"<max 70 chars, clear and true>","fact":"<the fact>","hook":"<the hook>"}}]}}"""
 
 
 def _check_prompt(items):
-    lines = "\n".join(f"{i}. {it['hook']}" for i, it in enumerate(items))
-    return f"""You are a strict fact-checker for a science facts channel. For each hook below decide if EVERY factual claim in it,
-including every number, is true and widely documented by reliable sources (textbooks, NASA, encyclopedias, peer-reviewed work).
-Reject hooks with invented numbers, exaggeration, contested claims, or claims you are not sure about. When unsure, reject.
+    lines = "\n".join(f'{i}. FACT: {it.get("fact", "(none)")} | HOOK: {it["hook"]}' for i, it in enumerate(items))
+    return f"""You are a strict fact-checker for a science facts channel. For each item decide if:
+(a) the FACT is true and widely documented (textbooks, NASA, encyclopedias), including every number, and
+(b) the HOOK claims nothing beyond the fact (no exaggeration, no false absolutes like 'never'), and
+(c) the HOOK reads like a sensible sentence a person would say.
+Reject if any part fails or you are not sure.
 {lines}
 Return JSON only: {{"results":[{{"i":0,"ok":true,"reason":"short"}}]}}"""
 
@@ -171,6 +176,7 @@ def pick_hook(hist, ideas, trends, models, niche, min_score=70, rounds=4, per_ro
     best_seen = 0
     seen = set()
     feedback = ""
+    rejected = []
     for rnd in range(1, rounds + 1):
         data = ask(_candidate_prompt(niche, ideas, trends, hist, per_round, feedback), models)
         items = _as_list(data, "items")
@@ -192,10 +198,13 @@ def pick_hook(hist, ideas, trends, models, niche, min_score=70, rounds=4, per_ro
             if h.lower().startswith(BAD_OPENERS):
                 drop["opener"] += 1
                 continue
-            if _repeats(h + " " + t, hist):
+            rp = _repeats(h + " " + t, hist)
+            if rp:
                 drop["repeat"] += 1
+                if drop["repeat"] <= 2:
+                    print(f"   repeat of '{rp}': {h}")
                 continue
-            scored.append({"title": t[:70], "hook": h, "score": score(h)})
+            scored.append({"title": t[:70], "hook": h, "fact": str(it.get("fact", "")).strip(), "score": score(h)})
         scored.sort(key=lambda x: -x["score"])
         if scored:
             best_seen = max(best_seen, scored[0]["score"])
@@ -212,7 +221,12 @@ def pick_hook(hist, ideas, trends, models, niche, min_score=70, rounds=4, per_ro
         for i, p in enumerate(passing):
             why = next((str(r.get("reason", ""))[:90] for r in res if r.get("i") == i), "no verdict")
             print(f"   fact check {'PASS' if i in ok else 'REJECT'} ({p['score']}): {p['hook']} -- {why}")
+            if i not in ok:
+                rejected.append(f'- "{p["hook"]}" was rejected: {why}')
         good = [p for i, p in enumerate(passing) if i in ok]
+        if not good:
+            feedback = ("\nThese hooks scored well but were REJECTED by the fact-checker. Do not make claims like these:\n"
+                        + "\n".join(rejected[-5:]) + "\nWrite hooks from facts you are sure about.\n")
         print(f"hook_gate round {rnd}: {len(passing)} scored >= {min_score}, {len(good)} passed the fact check")
         if good:
             return good[0]
