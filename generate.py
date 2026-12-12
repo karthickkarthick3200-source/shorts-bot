@@ -259,7 +259,10 @@ CHOSEN = None   # set in main() by hook_gate: {"title","hook","score"}
 
 def build_prompt(hist):
     FIXED_HOOK_RULE = (f'- Scene 1 {VK} MUST be exactly this sentence, word for word: "{CHOSEN["hook"]}". '
-                       + (f'It rests on this verified fact: "{CHOSEN["fact"]}". Scene 2 must state that fact plainly. ' if CHOSEN.get("fact") else "")
+                       + (f'It rests on this verified fact: "{CHOSEN["fact"]}". ' if CHOSEN.get("fact") else "")
+                       + (('Use ONLY these verified facts, one per scene, in this order: ' + " | ".join(f'scene {i + 2} = {f}' for i, f in enumerate(CHOSEN["pack"]))
+                           + '. Reword each into one sentence of 8 to 11 words. Scene 6 is a short twist or answer built from these same facts, optionally ending with a short question about the same subject. '
+                           + 'Do not add any other fact, number or comparison. ') if CHOSEN.get("pack") else "")
                        + 'Build the whole video on it and keep every fact true.'
                        + (f' The last draft was rejected by the fact-checker. Fix these problems: {CHOSEN["script_feedback"]}' if CHOSEN.get("script_feedback") else "")) if CHOSEN else ""
     recent = json.dumps(hist[-40:], ensure_ascii=False)
@@ -1316,15 +1319,24 @@ def main():
     global CHOSEN
     if KIND == "short" and not TA and os.environ.get("HOOK_GATE", "1") != "0":
         import hook_gate
-        CHOSEN = hook_gate.pick_hook(
-            hist, EVERGREEN_IDEAS, read_trends(), [MODEL] + [m for m in FALLBACK_MODELS if m != MODEL], NICHE,
+        _models = [MODEL] + [m for m in FALLBACK_MODELS if m != MODEL]
+        good = hook_gate.pick_hook(
+            hist, EVERGREEN_IDEAS, read_trends(), _models, NICHE,
             min_score=int(os.environ.get("HOOK_MIN", "0")),
             judge_min=float(os.environ.get("HOOK_JUDGE_MIN", "7")),
             rounds=int(os.environ.get("HOOK_ROUNDS", "3")),
-            per_round=int(os.environ.get("HOOK_PER_ROUND", "10")))
+            per_round=int(os.environ.get("HOOK_PER_ROUND", "10")), all_good=True) or []
+        CHOSEN = None
+        for cand in good[:3]:        # best hook first; it must also have 3+ verified supporting facts
+            pack = hook_gate.fact_pack(cand["hook"], cand.get("fact", ""), _models)
+            if pack:
+                cand["pack"] = pack
+                CHOSEN = cand
+                break
+            print(f"no verified fact pack for: {cand['hook']}")
         if not CHOSEN:   # nothing good enough: do NOT post a weak video; the workflow skips upload when out/skip.txt exists
             pathlib.Path("out").mkdir(exist_ok=True)
-            pathlib.Path("out/skip.txt").write_text("no hook passed the score and fact check\n")
+            pathlib.Path("out/skip.txt").write_text("no hook with a verified fact pack\n")
             print("No hook passed the gate, skipping this run (nothing will be posted).")
             return
         print(f"chosen hook ({CHOSEN['score']}): {CHOSEN['hook']}")
@@ -1343,14 +1355,14 @@ def main():
             data = _fix_scene1(plan(hist))
             for fix in range(0, 4):                       # check, then repair only the flagged lines (3 repairs)
                 lines = [sc[VK] for sc in data["scenes"]]
-                ok, problems = hook_gate.check_script(lines, CHOSEN.get("fact", ""), ck_models)
+                ok, problems = hook_gate.check_script(lines, CHOSEN.get("fact", ""), ck_models, pack=CHOSEN.get("pack"))
                 print(f"script fact check (draft {attempt}, repair {fix}): {'PASS' if ok else 'FAIL ' + str(problems)}")
                 if ok:
                     passed = True
                     break
                 if fix == 3:
                     break
-                new_lines = hook_gate.repair_lines(lines, problems, CHOSEN.get("fact", ""), ck_models)
+                new_lines = hook_gate.repair_lines(lines, problems, CHOSEN.get("fact", ""), ck_models, pack=CHOSEN.get("pack"))
                 if not new_lines:
                     print("repair gave no usable answer")
                     break
@@ -1424,7 +1436,7 @@ def main():
     script_text = "\n".join(script_lines) + f"\n\ncaption style: {CUR_NAME}\n"
     (OUT / "script.txt").write_text(script_text, encoding="utf-8")
     print("----- SCRIPT -----\n" + script_text + "------------------")
-    HIST.write_text(json.dumps((hist + [data["title"]] + ([CHOSEN["fact"]] if CHOSEN and CHOSEN.get("fact") else []))[-120:], ensure_ascii=False), encoding="utf-8")
+    HIST.write_text(json.dumps((hist + [data["title"]] + ([CHOSEN["fact"]] if CHOSEN and CHOSEN.get("fact") else []) + ([CHOSEN["subject"]] if CHOSEN and CHOSEN.get("subject") else []))[-120:], ensure_ascii=False), encoding="utf-8")
     print(f"Voice used: {VOICE}  rate {TTS_RATE}  pitch {TTS_PITCH}")
     print(f"Done ({KIND}, {total:.0f}s):", meta["title"])
 
