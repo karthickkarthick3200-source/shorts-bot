@@ -57,7 +57,8 @@ jobs:
           VOICE_EN: ${{ vars.VOICE_EN }}
           IMAGE_STYLE: ${{ vars.IMAGE_STYLE }}
           CHANNEL_LANG: en
-          HOOK_MIN: "60"
+          HOOK_MIN: "0"
+          HOOK_JUDGE_MIN: "7"
           HOOK_ROUNDS: "4"
           HOOK_PER_ROUND: "10"
       - name: No hook passed (nothing will be posted)
