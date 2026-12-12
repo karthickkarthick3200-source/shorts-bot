@@ -1,0 +1,170 @@
+"""hook_gate.py - write many hooks, keep only the best ones that score HOOK_MIN+ AND pass a fact check.
+
+Flow for one run of generate.py:
+  1. ask Gemini for `per_round` candidate hooks (ONE call)
+  2. score each with a local rule-based scorer (free, instant; same five properties as hookscore.py)
+  3. drop repeats of earlier titles, keep hooks scoring >= min_score
+  4. ask Gemini to fact-check the survivors (ONE call); drop any claim that is false or invented
+  5. return the best survivor. If none: try another round (up to `rounds`). If still none: return None
+     and the caller skips the run instead of posting a weak video.
+
+The scorer is a rough heuristic. It rewards 'you', a real number, stake words and curiosity words.
+It can NOT tell a good fact from a bad one, which is why step 4 exists. High score is not a promise.
+"""
+import json, os, random, re, time
+import requests
+
+# ---------------- scorer (adapted from the yt-script skill's hookscore.py) ----------------
+FILLER = {"basically","actually","literally","just","really","very","so","kind","sort","like",
+          "guys","hey","welcome","today","video","subscribe","channel"}
+VAGUE = {"amazing","incredible","insane","crazy","huge","massive","game","changer","secret",
+         "powerful","ultimate","best","revolutionary","mind","blowing","unbelievable"}
+CONCRETE = re.compile(r"\b(\d[\d,.]*\s?(%|k|m|x|s|m|h)?|\$\d|\d+\s?(second|minute|hour|day|week|month|year)s?)\b", re.I)
+YOU = re.compile(r"\b(you|your|you're|youre|yourself)\b", re.I)
+STAKE = re.compile(r"\b(lose|lost|wasting|waste|quit|fail|broke|cost|risk|before|stop|never|die|dying|dead)\b", re.I)
+CURIOSITY = re.compile(r"\b(why|how|what|which|until|before|but|nobody|almost|except|reason|actually)\b", re.I)
+
+
+def _words(t): return re.findall(r"[a-z0-9'%$.]+", t.lower())
+
+
+def _specificity(t):
+    w = _words(t)
+    if not w: return 0
+    nums = len(CONCRETE.findall(t))
+    s = 34 + nums * 22 - sum(x in VAGUE for x in w) * 16 - sum(x in FILLER for x in w) * 5
+    s += min(18, 6 * sum(1 for x in t.split()[1:] if x[:1].isupper()))
+    return max(0, min(100, s))
+
+
+def _address(t):
+    first = 30 if YOU.search(" ".join(t.split()[:6])) else 0
+    return max(0, min(100, 26 + len(YOU.findall(t)) * 20 + first))
+
+
+def _stakes(t):
+    return max(0, min(100, 22 + len(STAKE.findall(t)) * 26 + (14 if CONCRETE.search(t) else 0)))
+
+
+def _curiosity(t):
+    q = 18 if t.strip().endswith("?") else 0
+    closed = -18 if re.search(r"\b(because|so that|which means)\b", t, re.I) else 0
+    return max(0, min(100, 24 + len(CURIOSITY.findall(t)) * 17 + q + closed))
+
+
+def _brevity(t):
+    n = len(_words(t))
+    if n == 0: return 0
+    if 9 <= n <= 24: return 100
+    return max(30, 100 - (9 - n) * 11) if n < 9 else max(10, 100 - (n - 24) * 7)
+
+
+def score(t):
+    parts = [_specificity(t), _address(t), _stakes(t), _curiosity(t), _brevity(t)]
+    return round(0.6 * (sum(parts) / 5) + 0.4 * min(parts))
+
+
+# ---------------- Gemini helper ----------------
+def ask_gemini(prompt, models, tries=3):
+    key = os.environ["GEMINI_API_KEY"]
+    body = {"contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {"responseMimeType": "application/json", "temperature": 1.0}}
+    for model in models:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
+        for a in range(tries):
+            try:
+                r = requests.post(url, json=body, timeout=60)
+                if r.status_code in (429, 500, 502, 503, 504):
+                    raise RuntimeError(f"HTTP {r.status_code}")
+                r.raise_for_status()
+                return json.loads(r.json()["candidates"][0]["content"]["parts"][0]["text"])
+            except Exception as e:
+                w = 4 * (2 ** a) + random.uniform(0, 2)
+                print(f"hook_gate: {model} attempt {a + 1} failed ({e}); waiting {w:.0f}s")
+                time.sleep(w)
+    return None
+
+
+# ---------------- helpers ----------------
+STOP = {"the", "a", "an", "of", "to", "in", "on", "and", "or", "is", "are", "why", "how", "what", "does", "do",
+        "can", "your", "you", "it", "its", "that", "this", "with", "for", "by", "from", "if", "at", "as"}
+BAD_OPENERS = ("did you know", "ever wonder", "have you ever wondered", "hi ", "hello", "hey ", "welcome", "today we")
+
+
+def _bag(s):
+    return {w for w in re.findall(r"[a-z]+", s.lower()) if w not in STOP and len(w) > 2}
+
+
+def _repeats(text, recent):
+    a = _bag(text)
+    if not a: return False
+    for r in recent:
+        b = _bag(r)
+        if b and len(a & b) / min(len(a), len(b)) >= 0.5:
+            return True
+    return False
+
+
+def _candidate_prompt(niche, ideas, trends, recent, n):
+    menu = "\n".join(f"- {i}" for i in random.sample(ideas, min(6, len(ideas))))
+    tr = f"\nTRENDS you may also use (well-known facts only):\n{trends}\n" if trends else ""
+    return f"""You write the FIRST SPOKEN LINE (the hook) of true, fascinating YouTube Shorts. Channel: {niche}.
+Write {n} DIFFERENT candidates, each about a DIFFERENT subject, drawn from these idea areas:
+{menu}{tr}
+Each hook:
+- 9 to 15 words, ONE sentence, simple everyday English that sounds natural when spoken aloud.
+- says 'you' or 'your' within the first 6 words.
+- hints at something the viewer could lose, risk, never see or never feel (a real stake, not fear-mongering).
+- leaves a curiosity gap using why, how, but, almost or never.
+- includes ONE real, well-documented number written as digits ONLY if you are certain it is true. No number is better than a made-up one.
+- Pattern to follow (not words to copy): [You/Your] + [real surprising fact], but why/how [open question]?
+Hard rules: every claim must be true and widely documented. Never invent a number, a time or a statistic. No exaggeration
+(nothing like 'you would die in 3 seconds'), no medical advice, no 'did you know', no greeting.
+Earlier titles to avoid, and do not reuse their main subject: {json.dumps(recent[-40:], ensure_ascii=False)}
+Return JSON only: {{"items":[{{"title":"<max 70 chars, clear and true>","hook":"<the hook>"}}]}}"""
+
+
+def _check_prompt(items):
+    lines = "\n".join(f"{i}. {it['hook']}" for i, it in enumerate(items))
+    return f"""You are a strict fact-checker for a science facts channel. For each hook below decide if EVERY factual claim in it,
+including every number, is true and widely documented by reliable sources (textbooks, NASA, encyclopedias, peer-reviewed work).
+Reject hooks with invented numbers, exaggeration, contested claims, or claims you are not sure about. When unsure, reject.
+{lines}
+Return JSON only: {{"results":[{{"i":0,"ok":true,"reason":"short"}}]}}"""
+
+
+# ---------------- main entry ----------------
+def pick_hook(hist, ideas, trends, models, niche, min_score=70, rounds=3, per_round=10, ask=ask_gemini):
+    """Return {"title","hook","score"} or None if no hook passes the score AND the fact check."""
+    best_seen = 0
+    seen = set()
+    for rnd in range(1, rounds + 1):
+        data = ask(_candidate_prompt(niche, ideas, trends, hist, per_round), models)
+        items = (data or {}).get("items") or []
+        scored = []
+        for it in items:
+            h = str(it.get("hook", "")).strip()
+            t = str(it.get("title", "")).strip()
+            if not h or h.lower() in seen:
+                continue
+            seen.add(h.lower())
+            n = len(h.split())
+            if not (6 <= n <= 15) or h.lower().startswith(BAD_OPENERS) or _repeats(h + " " + t, hist):
+                continue
+            scored.append({"title": t[:70], "hook": h, "score": score(h)})
+        scored.sort(key=lambda x: -x["score"])
+        if scored:
+            best_seen = max(best_seen, scored[0]["score"])
+        print(f"hook_gate round {rnd}: {len(items)} written, {len(scored)} usable, "
+              f"top scores {[s['score'] for s in scored[:5]]}")
+        passing = [s for s in scored if s["score"] >= min_score][:8]
+        if not passing:
+            continue
+        chk = ask(_check_prompt(passing), models)
+        ok = {r.get("i") for r in (chk or {}).get("results", []) if r.get("ok") is True}
+        good = [p for i, p in enumerate(passing) if i in ok]
+        print(f"hook_gate round {rnd}: {len(passing)} scored >= {min_score}, {len(good)} passed the fact check")
+        if good:
+            return good[0]
+    print(f"hook_gate: nothing reached {min_score} with a clean fact check (best score seen: {best_seen})")
+    return None
