@@ -297,8 +297,9 @@ Format for this video: {fmt}.
 HOOK STYLE FOR SCENE 1: {CUR_HOOK_STYLE}.
 Rules:
 - Exactly 6 scenes. Each {VK} is {WS} words, short sentences, ONE idea per scene. Scene 1 is at most {HOOK_MAX} words (the hook rule below). The whole video is about 20 to 28 seconds spoken.
-- Scene 2 answers the hook's promise at once in plain words, no filler. Scenes 2-5 each give ONE true, surprising fact that builds on the hook, in a fast, curious tone. Put the single most surprising fact in scene 3 or 4, not scene 2.
-- Scene 6 delivers the payoff the hook promised in one vivid line the viewer can picture, echoes one key word of the hook, and ends with a short question to the viewer so people comment. Never just repeat the hook.
+- Scene 2 gives the REASON or a NEW detail. It must NOT repeat any number or fact already stated in the hook. Scenes 2-5 each give ONE true, surprising fact that builds on the hook, in a fast, curious tone, and every scene stays on the hook's one question (no drifting to a new topic). Put the single most surprising fact in scene 3 or 4.
+- At least 2 scenes must have image_prompts that SHOW what the words say: a side-by-side comparison, a close-up of the named body part, or the action itself (for example a calf standing up), not the same pose again.
+- Scene 6 delivers the payoff the hook promised in one vivid line and ends with one easy question the viewer can answer from their own life (for example "Would you rather ...?"). Never a question the viewer cannot act on. Never just repeat the hook.
 {FIXED_HOOK_RULE}
 {RULES_COMMON}
 {JSON_KEYS.format(n=6)}"""
@@ -1315,7 +1316,8 @@ def main():
         import hook_gate
         CHOSEN = hook_gate.pick_hook(
             hist, EVERGREEN_IDEAS, read_trends(), [MODEL] + [m for m in FALLBACK_MODELS if m != MODEL], NICHE,
-            min_score=int(os.environ.get("HOOK_MIN", "60")),
+            min_score=int(os.environ.get("HOOK_MIN", "0")),
+            judge_min=float(os.environ.get("HOOK_JUDGE_MIN", "7")),
             rounds=int(os.environ.get("HOOK_ROUNDS", "3")),
             per_round=int(os.environ.get("HOOK_PER_ROUND", "10")))
         if not CHOSEN:   # nothing good enough: do NOT post a weak video; the workflow skips upload when out/skip.txt exists
