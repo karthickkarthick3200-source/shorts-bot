@@ -234,7 +234,7 @@ RULES_EN = """- Only state facts that are well established and widely documented
 
 JSON_KEYS_EN = """Return ONLY JSON with keys:
 title (max 70 chars, a curiosity title that is clear and true, no clickbait),
-description (2 short sentences that naturally contain the search words people would type, no income claims),
+description (2 short sentences: the first states the surprising fact in plain words, the second adds one new detail; never start with Discover or Learn; no income claims),
 hashtags (array of 5 strings, no #: 3 specific to this video's topic and 2 broad ones such as facts, amazingfacts, didyouknow),
 thumb_subject (1 plain English noun naming the main animal or subject of the whole video, for example "jaguar" or "octopus"; it is used to find the cover photo),
 character (ONE sentence describing the main real animal or subject ONLY if the entire video is about ONE single animal/subject; if the video features multiple different animals or subjects, return an empty string ""),
@@ -260,7 +260,8 @@ CHOSEN = None   # set in main() by hook_gate: {"title","hook","score"}
 def build_prompt(hist):
     FIXED_HOOK_RULE = (f'- Scene 1 {VK} MUST be exactly this sentence, word for word: "{CHOSEN["hook"]}". '
                        + (f'It rests on this verified fact: "{CHOSEN["fact"]}". Scene 2 must state that fact plainly. ' if CHOSEN.get("fact") else "")
-                       + 'Build the whole video on it and keep every fact true.') if CHOSEN else ""
+                       + 'Build the whole video on it and keep every fact true.'
+                       + (f' The last draft was rejected by the fact-checker. Fix these problems: {CHOSEN["script_feedback"]}' if CHOSEN.get("script_feedback") else "")) if CHOSEN else ""
     recent = json.dumps(hist[-40:], ensure_ascii=False)
     trends = read_trends()
     use_evergreen = (not trends) or random.random() < 0.7
@@ -1326,13 +1327,30 @@ def main():
             print("No hook passed the gate, skipping this run (nothing will be posted).")
             return
         print(f"chosen hook ({CHOSEN['score']}): {CHOSEN['hook']}")
-    data = plan(hist)
-    if CHOSEN:   # make sure scene 1 is exactly the scored hook, whatever the model wrote
-        h = CHOSEN["hook"]
-        data["scenes"][0][VK] = h
-        data["scenes"][0]["caption"] = h
-        if CHOSEN.get("title"):
-            data["title"] = CHOSEN["title"]
+    def _fix_scene1(d):
+        d["scenes"][0][VK] = CHOSEN["hook"]
+        d["scenes"][0]["caption"] = CHOSEN["hook"]
+        d["title"] = CHOSEN["hook"][:95]      # the hook is the title: a curiosity title, not a keyword label
+        return d
+
+    if CHOSEN:
+        import hook_gate
+        ck_models = [MODEL] + [m for m in FALLBACK_MODELS if m != MODEL]
+        data = None
+        for attempt in range(1, 4):
+            data = _fix_scene1(plan(hist))
+            ok, problems = hook_gate.check_script([sc[VK] for sc in data["scenes"]], CHOSEN.get("fact", ""), ck_models)
+            print(f"script fact check {attempt}: {'PASS' if ok else 'FAIL ' + str(problems)}")
+            if ok:
+                break
+            CHOSEN["script_feedback"] = " | ".join(problems)[:600]
+        else:
+            pathlib.Path("out").mkdir(exist_ok=True)
+            pathlib.Path("out/skip.txt").write_text("script failed the fact check 3 times\n")
+            print("Script failed the fact check 3 times, skipping this run (nothing will be posted).")
+            return
+    else:
+        data = plan(hist)
     VOICE, TTS_RATE, TTS_PITCH = pick_voice_for_script(data)
     forced = os.environ.get("CAPTION_STYLE", "").strip().lower()
     NO_STYLES = {"typewriter-hud", "tech-widgets", "blur-focus"}   # green terminal / dim blurry captions look off-brand
@@ -1390,7 +1408,7 @@ def main():
     script_text = "\n".join(script_lines) + f"\n\ncaption style: {CUR_NAME}\n"
     (OUT / "script.txt").write_text(script_text, encoding="utf-8")
     print("----- SCRIPT -----\n" + script_text + "------------------")
-    HIST.write_text(json.dumps((hist + [data["title"]])[-100:], ensure_ascii=False), encoding="utf-8")
+    HIST.write_text(json.dumps((hist + [data["title"]] + ([CHOSEN["fact"]] if CHOSEN and CHOSEN.get("fact") else []))[-120:], ensure_ascii=False), encoding="utf-8")
     print(f"Voice used: {VOICE}  rate {TTS_RATE}  pitch {TTS_PITCH}")
     print(f"Done ({KIND}, {total:.0f}s):", meta["title"])
 
