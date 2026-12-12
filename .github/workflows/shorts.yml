@@ -58,7 +58,7 @@ jobs:
           IMAGE_STYLE: ${{ vars.IMAGE_STYLE }}
           CHANNEL_LANG: en
           HOOK_MIN: "70"
-          HOOK_ROUNDS: "3"
+          HOOK_ROUNDS: "4"
           HOOK_PER_ROUND: "10"
       - name: No hook passed (nothing will be posted)
         if: ${{ hashFiles('out/skip.txt') != '' }}
