@@ -259,7 +259,8 @@ CHOSEN = None   # set in main() by hook_gate: {"title","hook","score"}
 
 def build_prompt(hist):
     FIXED_HOOK_RULE = (f'- Scene 1 {VK} MUST be exactly this sentence, word for word: "{CHOSEN["hook"]}". '
-                       f'Build the whole video on it and keep every fact true.') if CHOSEN else ""
+                       + (f'It rests on this verified fact: "{CHOSEN["fact"]}". Scene 2 must state that fact plainly. ' if CHOSEN.get("fact") else "")
+                       + 'Build the whole video on it and keep every fact true.') if CHOSEN else ""
     recent = json.dumps(hist[-40:], ensure_ascii=False)
     trends = read_trends()
     use_evergreen = (not trends) or random.random() < 0.7
