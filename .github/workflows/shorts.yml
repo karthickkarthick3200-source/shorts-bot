@@ -1,9 +1,7 @@
 name: shorts
 on:
   schedule:
-        - cron: "30 2 * * *"  # Short 1: 08:00 IST
-        - cron: "0 12 * * *"  # Short 3: 17:30 IST
-        - cron: "0 16 * * *"  # Short 4: 21:30 IST
+    - cron: "10 14 * * *"  # 1 Short a day. Starts 14:10 UTC (7:40 PM IST), live about 8:00-8:30 PM IST = 9:30-10 AM US East
   workflow_dispatch:
     inputs:
       kind:
