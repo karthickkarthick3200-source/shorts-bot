@@ -39,6 +39,11 @@ jobs:
           fc-cache -f
           pip install -r requirements.txt
           pip install -U edge-tts requests pillow
+      - name: Collect today's trending topics
+        continue-on-error: true      # if this fails the previous list is kept and the run goes on
+        run: python collect_trends.py
+        env:
+          TREND_DAYS: "3"
       - name: Generate video
         run: python generate.py
         env:
@@ -58,6 +63,7 @@ jobs:
           HOOK_JUDGE_MIN: "7"
           HOOK_ROUNDS: "4"
           HOOK_PER_ROUND: "10"
+          TREND_FIRST: "1"
       - name: Run skipped (nothing will be posted)
         if: ${{ hashFiles('out/skip.txt') != '' }}
         run: echo "This run was skipped on purpose (hook or script did not pass the checks). See the Generate video log for the reason. Nothing was posted."
