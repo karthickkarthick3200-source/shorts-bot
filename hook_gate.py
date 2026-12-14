@@ -296,7 +296,14 @@ def _covered_words(hist, limit=40):
 
 def _candidate_prompt(niche, ideas, trends, recent, n, feedback=""):
     menu = "\n".join(f"- {i}" for i in random.sample(ideas, min(6, len(ideas))))
-    tr = f"\nTRENDS you may also use (well-known facts only):\n{trends}\n" if trends else ""
+    if trends and os.environ.get("TREND_FIRST", "1") != "0":
+        tr = (f"\nTODAY'S TRENDING TOPICS (priority):\n{trends}\n"
+              f"At least {max(1, (n * 6) // 10)} of your {n} candidates must be about the well-established science or history BEHIND one of these trending topics "
+              f"(for example a meteor shower headline becomes a hook about where meteor showers come from). Use a different trending topic for each. "
+              f"Never state details of the news event itself (names, dates, numbers, who found what) unless they are famous, settled facts; "
+              f"explain the underlying science instead, so every fact can be verified.\n")
+    else:
+        tr = f"\nTRENDS you may also use (well-known facts only):\n{trends}\n" if trends else ""
     return f"""You write true, fascinating YouTube Shorts. Channel: {niche}.
 Write {n} DIFFERENT candidates about {n} DIFFERENT subjects, drawn from these idea areas:
 {menu}{tr}
