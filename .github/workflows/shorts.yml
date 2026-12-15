@@ -1,7 +1,7 @@
 name: shorts
 on:
   schedule:
-    - cron: "10 14 * * *"  # 1 Short a day. Starts 14:10 UTC (7:40 PM IST), live about 8:00-8:30 PM IST = 9:30-10 AM US East
+    - cron: "30 12 * * *"  # 1 Short a day. Starts 12:30 UTC (6:00 PM IST). GitHub runs 1-2 h late and the run takes ~20 min, so it goes live about 7:15-8:30 PM IST
   workflow_dispatch:
     inputs:
       kind:
@@ -110,5 +110,6 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -- trends_auto.txt || true    # the daily collector rewrites this file; never let it block the pull
           git add history.json || true
-          git diff --cached --quiet || (git commit -m "history" && git pull --rebase -X theirs && git push)
+          git diff --cached --quiet || (git commit -m "history" && git pull --rebase --autostash -X theirs && git push)
