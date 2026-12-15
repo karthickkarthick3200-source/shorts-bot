@@ -228,12 +228,12 @@ def _stem(w):
 
 
 def _subject_seen(subject, hist):
-    """True if the head noun of the subject (e.g. 'whale' in 'blue whale') already appears in the last 60 history lines."""
+    """True if the head noun of the subject (e.g. 'whale' in 'blue whale') appears ANYWHERE in the history (not just recent lines)."""
     toks = [t for t in re.findall(r"[a-z]+", str(subject).lower()) if len(t) > 2]
     if not toks:
         return False
     head = _stem(toks[-1])
-    seen = {_stem(w) for h in hist[-60:] for w in re.findall(r"[a-z]+", str(h).lower())}
+    seen = {_stem(w) for h in hist for w in re.findall(r"[a-z]+", str(h).lower())}
     return head in seen
 
 
@@ -273,13 +273,16 @@ def _feedback(scored):
 
 GENERIC = {"does", "why", "what", "how", "facts", "fact", "about", "scientists", "discover", "discovered", "animals", "animal", "world",
            "earth", "human", "humans", "body", "years", "year", "using", "with", "that", "this", "from", "have", "were", "baby", "still",
-           "new", "most", "ever", "than", "make", "made", "much", "many", "just", "know", "learn", "simple", "easily", "beginners", "free"}
+           "new", "most", "ever", "than", "make", "made", "much", "many", "just", "know", "learn", "simple", "easily", "beginners", "free",
+           "habit", "beginner", "tool", "tools", "daily", "chatgpt", "start", "create", "need", "learning", "every", "myth", "beat", "money",
+           "without", "write", "topic", "video", "safe", "little", "fast", "grow", "three", "deep", "using", "gemini", "prompt", "prompts",
+           "notes", "study", "slides", "excel", "gym", "water", "weight", "stay", "showing", "waiting", "shopping", "online", "email", "emails"}
 
 
 def _covered_words(hist, limit=40):
     """Most frequent subject words in recent titles / subject entries, so the writer avoids them from round 1."""
     counts = {}
-    for h in hist[-60:]:
+    for h in hist[-250:]:
         h = str(h)
         words = re.findall(r"[A-Za-z]+", h)
         if not words:
