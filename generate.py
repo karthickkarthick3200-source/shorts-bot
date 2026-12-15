@@ -1461,7 +1461,7 @@ def main():
     script_text = "\n".join(script_lines) + f"\n\ncaption style: {CUR_NAME}\n"
     (OUT / "script.txt").write_text(script_text, encoding="utf-8")
     print("----- SCRIPT -----\n" + script_text + "------------------")
-    HIST.write_text(json.dumps((hist + [data["title"]] + ([CHOSEN["subject"]] if CHOSEN and CHOSEN.get("subject") else []))[-120:], ensure_ascii=False), encoding="utf-8")
+    HIST.write_text(json.dumps((hist + [data["title"]] + ([CHOSEN["subject"]] if CHOSEN and CHOSEN.get("subject") else []))[-400:], ensure_ascii=False), encoding="utf-8")
     print(f"Voice used: {VOICE}  rate {TTS_RATE}  pitch {TTS_PITCH}")
     print(f"Done ({KIND}, {total:.0f}s):", meta["title"])
 
